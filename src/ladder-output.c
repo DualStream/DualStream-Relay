@@ -18,12 +18,15 @@ You should have received a copy of the GNU General Public License along
 with this program. If not, see <https://www.gnu.org/licenses/>
 */
 
-/* The stream output behind a dual format session. OBS builds it in place of
- * its own SRT output when the relay service asks for it, hands it the
- * profile's encoders, and starts it from the same button as every stream.
+/* The stream output behind every relay stream. OBS builds it in place of its
+ * own SRT output because the relay service asks for it, hands it the
+ * profile's encoders, and starts it from the same button as every stream; the
+ * mobile stream runs a second one. Its own socket is what lets the upload
+ * budget read the line and hold the encoders to what it carries.
  *
- * Start runs on its own thread: it asks the website for the ladder, creates
- * an encoder per rendition, opens the SRT link and only then begins capture.
+ * Start runs on its own thread: it measures the upload once a session, asks
+ * the website for a ladder where one is wanted, creates an encoder per
+ * rendition, opens the SRT link and only then begins capture.
  * Packets are queued from the encoders and muxed by a writer thread, so a
  * slow link never holds an encoder. A failed write ends the stream as a
  * disconnect, which is what lets OBS's own reconnect logic bring it back. */
@@ -44,11 +47,19 @@ static const char *ladder_get_name(void *type_data)
 	return obs_module_text("Ladder.OutputName");
 }
 
+/* Raised once, when the stream is over for good, however it ended: a stop
+ * from OBS, reconnects that ran out, an encoder that failed. */
+static void on_output_stopped(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(cd);
+	dsr_ladder_uplink_leave(data);
+}
+
 static void *ladder_create(obs_data_t *settings, obs_output_t *output)
 {
-	UNUSED_PARAMETER(settings);
 	struct dsr_ladder_output *o = bzalloc(sizeof(*o));
 	o->output = output;
+	o->leg = obs_data_get_int(settings, "leg") == DSR_UPLINK_MOBILE ? DSR_UPLINK_MOBILE : DSR_UPLINK_DESKTOP;
 	pthread_mutex_init_value(&o->queue_mutex);
 	pthread_mutex_init_value(&o->start_mutex);
 	if (pthread_mutex_init(&o->queue_mutex, NULL) != 0 || pthread_mutex_init(&o->start_mutex, NULL) != 0 ||
@@ -61,6 +72,7 @@ static void *ladder_create(obs_data_t *settings, obs_output_t *output)
 		return NULL;
 	}
 	deque_init(&o->queue);
+	signal_handler_connect(obs_output_get_signal_handler(output), "stop", on_output_stopped, o);
 	return o;
 }
 
@@ -81,7 +93,8 @@ static void release_transport(struct dsr_ladder_output *o)
 	dsr_ts_mux_destroy(o->mux);
 	o->mux = NULL;
 	o->active = false;
-	dsr_ladder_report_active(0, NULL);
+	if (o->leg == DSR_UPLINK_DESKTOP)
+		dsr_ladder_report_active(0, NULL);
 }
 
 static void end_session(struct dsr_ladder_output *o)
@@ -117,6 +130,9 @@ static void abort_start(struct dsr_ladder_output *o)
 	pthread_mutex_lock(&o->start_mutex);
 	o->abort_start = true;
 	const bool join = o->connecting;
+	/* Broken while the lock is held: the start thread lets go of the probe
+	 * link under the same lock before it frees it. */
+	dsr_srt_abort(o->probe_link);
 	pthread_mutex_unlock(&o->start_mutex);
 
 	dsr_srt_abort(o->link);
@@ -141,11 +157,13 @@ static void ladder_destroy(void *data)
 	if (!o)
 		return;
 
+	signal_handler_disconnect(obs_output_get_signal_handler(o->output), "stop", on_output_stopped, o);
 	o->stopping = true;
 	abort_start(o);
 	if (o->active)
 		obs_output_end_data_capture(o->output);
 	release_transport(o);
+	dsr_ladder_uplink_leave(o);
 	end_session(o);
 
 	pthread_mutex_destroy(&o->queue_mutex);
@@ -233,6 +251,8 @@ static bool build_mux(struct dsr_ladder_output *o, char *error, size_t error_len
 			strncpy(error, "too many video renditions", error_len - 1);
 			return false;
 		}
+		if (dsr_ts_mux_video_needs_header(o->mux, o->video_count))
+			obs_log(LOG_INFO, "video rendition %zu has no parameter sets to declare yet", o->video_count);
 		o->video_count++;
 	}
 	if (o->video_count == 0) {
@@ -268,17 +288,26 @@ static void *start_thread(void *data)
 	struct dsr_ladder_output *o = data;
 	char error[ERROR_LEN] = {0};
 
-	if (!ensure_ladder(o, error, sizeof(error))) {
+	/* Measured first, so a ladder asked for below is sized to what the line
+	 * carries. The mobile output carries no ladder. */
+	dsr_ladder_uplink_measure(o);
+	if (o->leg == DSR_UPLINK_DESKTOP && !ensure_ladder(o, error, sizeof(error))) {
 		fail_start(o, OBS_OUTPUT_ERROR, error);
 		return NULL;
 	}
-	if (o->abort_start || !obs_output_can_begin_data_capture(o->output, 0) ||
-	    !obs_output_initialize_encoders(o->output, 0)) {
+	if (o->abort_start) {
+		fail_start(o, OBS_OUTPUT_ERROR, "stopped before the stream began");
+		return NULL;
+	}
+	/* Before the encoders start, so they start at the rate the budget
+	 * leaves them. */
+	dsr_ladder_uplink_join(o);
+	if (!obs_output_can_begin_data_capture(o->output, 0) || !obs_output_initialize_encoders(o->output, 0)) {
 		fail_start(o, OBS_OUTPUT_ERROR, obs_module_text("Ladder.EncodersNotReady"));
 		return NULL;
 	}
 
-	if (!dsr_srt_connect(o->link, o->server, o->stream_id, error, sizeof(error))) {
+	if (!dsr_srt_connect(o->link, o->server, o->stream_id, DSR_SRT_PACED, error, sizeof(error))) {
 		fail_start(o, OBS_OUTPUT_CONNECT_FAILED, error);
 		return NULL;
 	}
@@ -296,9 +325,11 @@ static void *start_thread(void *data)
 	o->connect_time_ms = (int)((os_gettime_ns() - o->connect_started_ns) / 1000000);
 	o->active = true;
 	obs_output_begin_data_capture(o->output, 0);
-	dsr_ladder_report_active(o->video_count > 1 ? o->video_count : 0, &o->spec);
-	obs_log(LOG_INFO, "dual format output started with %zu video rendition(s) and %zu audio bus(es)",
-		o->video_count, o->audio_count);
+	dsr_ladder_uplink_started(o);
+	if (o->leg == DSR_UPLINK_DESKTOP)
+		dsr_ladder_report_active(o->video_count > 1 ? o->video_count : 0, &o->spec);
+	obs_log(LOG_INFO, "relay output (%s) started with %zu video rendition(s) and %zu audio bus(es)",
+		o->leg == DSR_UPLINK_MOBILE ? "mobile" : "desktop", o->video_count, o->audio_count);
 	finish_start(o);
 	return NULL;
 }
@@ -367,6 +398,7 @@ static void ladder_stop(void *data, uint64_t ts)
 		release_transport(o);
 		obs_output_signal_stop(o->output, OBS_OUTPUT_SUCCESS);
 	}
+	dsr_ladder_uplink_leave(o);
 }
 
 static void ladder_encoded_packet(void *data, struct encoder_packet *packet)
@@ -417,8 +449,8 @@ static int ladder_dropped_frames(void *data)
 
 static float ladder_congestion(void *data)
 {
-	UNUSED_PARAMETER(data);
-	return 0.0f;
+	struct dsr_ladder_output *o = data;
+	return o->congestion;
 }
 
 static int ladder_connect_time(void *data)

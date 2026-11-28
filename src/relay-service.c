@@ -37,6 +37,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <string.h>
 
 #include <obs-module.h>
+#include <util/dstr.h>
 #include <plugin-support.h>
 
 #include "ladder.h"
@@ -142,18 +143,21 @@ static const char *service_get_protocol(void *data)
 	return "SRT";
 }
 
-/* OBS asks this while setting a stream up, before any output exists. A
- * dual format session needs the output that carries several renditions;
- * everything else runs on OBS's own MPEG-TS output over SRT, the path every
- * relay stream has used so far. */
+/* OBS asks this while setting a stream up, before any output exists. Every
+ * relay stream runs on this plugin's own output: it carries a ladder where
+ * one is wanted, and its socket is the one place the upload can be read
+ * while live. OBS's own MPEG-TS output over SRT sends whatever the encoder
+ * makes into whatever the line takes, and on an upload smaller than that it
+ * stalls every other connection in the house. A build without that output
+ * falls back to OBS's. */
 static const char *service_get_output_type(void *data)
 {
 	UNUSED_PARAMETER(data);
 #ifdef DSR_LADDER_OUTPUT
-	if (dsr_ladder_wanted())
-		return DSR_LADDER_OUTPUT_ID;
-#endif
+	return DSR_LADDER_OUTPUT_ID;
+#else
 	return NULL;
+#endif
 }
 
 static const char **service_get_supported_video_codecs(void *data)
@@ -181,6 +185,16 @@ static void service_apply_encoder_settings(void *data, obs_data_t *video, obs_da
 
 	if (video) {
 		obs_data_set_int(video, "keyint_sec", limits->keyint_sec);
+#ifdef DSR_LADDER_OUTPUT
+		/* The output holds the encoder to what the upload carries, which
+		 * takes an encoder that sends a rate. A quality target sends what
+		 * the scene asks for, up to its cap, which is exactly what a thin
+		 * upload cannot take. Target quality keeps its cap as the rate. */
+		const char *rate_control = obs_data_get_string(video, "rate_control");
+		if (rate_control && astrcmpi(rate_control, "CQVBR") == 0 && obs_data_get_int(video, "max_bitrate") > 0)
+			obs_data_set_int(video, "bitrate", obs_data_get_int(video, "max_bitrate"));
+		obs_data_set_string(video, "rate_control", "CBR");
+#endif
 		if (obs_data_get_int(video, "bitrate") > limits->cap_kbps)
 			obs_data_set_int(video, "bitrate", limits->cap_kbps);
 	}

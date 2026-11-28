@@ -121,9 +121,14 @@ void RelayDock::setPill(State state)
 	dsrRepolish(statusPill);
 }
 
+bool RelayDock::targetUsable() const
+{
+	return targetFetched && targetAccount == auth->email();
+}
+
 bool RelayDock::keyMismatch() const
 {
-	if (!targetFetched || !dsr_route_is_relay())
+	if (!targetUsable() || !dsr_route_is_relay())
 		return false;
 
 	/* Server and key are checked together. A blank key counts, because OBS
@@ -170,7 +175,7 @@ RelayDock::StreamPhase RelayDock::streamPhase() const
 
 void RelayDock::repairStreamKey()
 {
-	if (!targetFetched || !dsr_route_is_relay())
+	if (!targetUsable() || !dsr_route_is_relay())
 		return;
 
 	char *serverRaw = dsr_route_current_server();

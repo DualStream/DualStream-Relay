@@ -35,6 +35,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "../ladder.h"
 #include "../relay-output.h"
+#include "../aitum-bridge.hpp"
 #include "../vertical-canvas.hpp"
 #include "dsr-ui-common.hpp"
 #include "destination-dialog.hpp"
@@ -107,9 +108,19 @@ void RelayDock::refreshUi()
 		VerticalCanvas::instance()->setDirectAllowed(state == State::Lapsed);
 	}
 
+	/* Stream Suite asks whether its outputs can go through the relay and
+	 * shows why not when they cannot. */
+	const bool canRelay = state != State::Checking && state != State::SignedOut && state != State::Pairing &&
+			      state != State::Lapsed && state != State::Offline;
+	const char *whyNot = state == State::Lapsed ? "Aitum.Lapsed"
+			     : state == State::Offline ? "Aitum.Offline"
+						       : "Aitum.SignIn";
+	aitumBridge->setReady(canRelay, canRelay ? QString() : dsrText(whyNot), dsr_route_is_relay());
+
 	/* What the next stream's output must carry. Read by the relay service
 	 * when OBS sets the stream up, before any output exists. */
 	dsr_ladder_set_dual_format(ladderWanted());
+	dsr_ladder_set_twitch_desktop(twitchDesktop());
 	dsr_ladder_set_plans_allowed(plansAllowed());
 
 	if (state == State::Protected && current != State::Protected && !status->protectedSince().isValid())
@@ -130,7 +141,15 @@ void RelayDock::refreshUi()
 	 * resolved. */
 	const QString blocker = blockingSetupIssue();
 	const QString stopNotice = streamStopNotice();
-	if (!blocker.isEmpty() && state != State::SignedOut && state != State::Pairing) {
+	/* Publishing into another account's session outranks everything: the
+	 * stream looks healthy from OBS and reaches nobody this account can
+	 * see, and no other note would mention it. */
+	const QString strayStream = publishingWithoutSessionNote();
+	if (!startRefusal.isEmpty() && state != State::SignedOut && state != State::Pairing) {
+		setBanner(startRefusal, "error", dsrText("Button.Update"), [this]() { routeToRelay(); });
+	} else if (!strayStream.isEmpty()) {
+		setBanner(strayStream, "error", QString(), nullptr);
+	} else if (!blocker.isEmpty() && state != State::SignedOut && state != State::Pairing) {
 		setBanner(blocker, "error", QString(), nullptr);
 	} else if (!stopNotice.isEmpty() && !obs_frontend_streaming_active() && state != State::SignedOut &&
 		   state != State::Pairing && state != State::Lapsed) {
@@ -370,7 +389,7 @@ void RelayDock::refreshAll()
 	 * fresh target is also the moment a profile still on an earlier
 	 * release's service is moved to the relay's own. */
 	const qint64 age = QDateTime::currentMSecsSinceEpoch() - targetFetchedAtMs;
-	if (auth->signedIn() && (!targetFetched || age > kTargetMaxAgeMs)) {
+	if (auth->signedIn() && (!targetUsable() || age > kTargetMaxAgeMs)) {
 		fetchIngestTarget([this](bool ok) {
 			if (ok)
 				repairStreamKey();

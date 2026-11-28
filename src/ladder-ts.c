@@ -242,6 +242,19 @@ void dsr_ts_mux_destroy(struct dsr_ts_mux *mux)
 	bfree(mux);
 }
 
+/* Only a header in byte-stream form can be spliced in front of a keyframe,
+ * so anything else is refused here rather than written out as a prefix no
+ * decoder would read. */
+static bool keep_video_header(struct dsr_ts_mux *mux, size_t index, const uint8_t *parameter_sets, size_t size)
+{
+	if (!parameter_sets || !starts_with_start_code(parameter_sets, size))
+		return false;
+	bfree(mux->video_headers[index]);
+	mux->video_headers[index] = bmemdup(parameter_sets, size);
+	mux->video_header_sizes[index] = size;
+	return true;
+}
+
 bool dsr_ts_mux_add_video(struct dsr_ts_mux *mux, const uint8_t *parameter_sets, size_t size, bool hevc)
 {
 	if (mux->video_count >= DSR_TS_MAX_VIDEO)
@@ -251,21 +264,24 @@ bool dsr_ts_mux_add_video(struct dsr_ts_mux *mux, const uint8_t *parameter_sets,
 	mux->video[index].pid = DSR_TS_PID_VIDEO_BASE + (uint16_t)index;
 	mux->video[index].continuity = 0;
 	mux->video_hevc[index] = hevc;
-	/* Only a header in byte-stream form can be spliced in front of a
-	 * keyframe; anything else is left to the repeated in-band headers,
-	 * and said so, because a keyframe with neither is dropped by the
-	 * relay with nothing else pointing at the cause. */
-	if (parameter_sets && starts_with_start_code(parameter_sets, size)) {
-		mux->video_headers[index] = bmemdup(parameter_sets, size);
-		mux->video_header_sizes[index] = size;
-	} else {
-		obs_log(LOG_WARNING,
-			"video rendition %zu handed no byte-stream parameter sets; keyframes rely on "
-			"the encoder repeating its own",
-			index);
-	}
+	/* An encoder with nothing to declare yet is ordinary, not a fault:
+	 * the writer asks again once the rendition's first packet proves the
+	 * header exists. */
+	keep_video_header(mux, index, parameter_sets, size);
 	mux->video_count++;
 	return true;
+}
+
+bool dsr_ts_mux_video_needs_header(const struct dsr_ts_mux *mux, size_t index)
+{
+	return index < mux->video_count && mux->video_headers[index] == NULL;
+}
+
+bool dsr_ts_mux_set_video_header(struct dsr_ts_mux *mux, size_t index, const uint8_t *parameter_sets, size_t size)
+{
+	if (index >= mux->video_count)
+		return false;
+	return keep_video_header(mux, index, parameter_sets, size);
 }
 
 static uint8_t rate_index_for(uint32_t sample_rate)

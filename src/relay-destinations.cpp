@@ -247,6 +247,8 @@ QString RelayDestinations::errorKeyFor(const DsrApiResult &result)
 		return QStringLiteral("Error.BadScheme");
 	if (code == QLatin1String("PRIVATE_HOST"))
 		return QStringLiteral("Error.PrivateHost");
+	if (code == QLatin1String("TWITCH_USE_ACCOUNT"))
+		return QStringLiteral("Error.TwitchUseAccount");
 	if (code == QLatin1String("INVALID_INPUT"))
 		return QStringLiteral("Error.InvalidInput");
 	return QStringLiteral("Error.Generic");

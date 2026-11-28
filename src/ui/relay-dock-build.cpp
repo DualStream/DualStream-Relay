@@ -34,6 +34,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
+#include "../aitum-bridge.hpp"
 #include "../vertical-canvas.hpp"
 #include "dsr-ui-common.hpp"
 #include "dsr-widgets.hpp"
@@ -44,6 +45,7 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	auth = new RelayAuth(this);
 	destinations = new RelayDestinations(auth, this);
 	status = new RelayStatus(auth, this);
+	aitumBridge = new AitumBridge(auth, destinations, status, this);
 
 	QVBoxLayout *root = new QVBoxLayout(this);
 	root->setContentsMargins(12, 12, 12, 12);
@@ -213,6 +215,23 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 
 	connect(auth, &RelayAuth::stateChanged, this, [this]() {
 		pushLadderAuth();
+		/* The target belongs to whoever was signed in when it was
+		 * fetched. Dropping it here is what makes the next fetch
+		 * happen at all: the refresh below only re-reads a target it
+		 * considers stale, and this one is minutes old. */
+		if (targetAccount != auth->email()) {
+			targetFetched = false;
+			targetFetchedAtMs = 0;
+			targetServer.clear();
+			targetKey.clear();
+			rtmpsServer.clear();
+			rtmpsKey.clear();
+			startRefusal.clear();
+			/* targetAccount is deliberately kept: it names whoever
+			 * the profile's key was written for, which is the only
+			 * evidence that it is not this account's. The next
+			 * successful fetch overwrites it. */
+		}
 		if (auth->signedIn())
 			refreshAll();
 		else

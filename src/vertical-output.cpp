@@ -32,8 +32,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <plugin-support.h>
 
 #include "encoder-choice.hpp"
+#include "ladder.h"
 #include "relay-limits.h"
 #include "relay-output.h"
+#include "uplink-law.h"
 #include "vertical-audio.hpp"
 
 namespace {
@@ -41,7 +43,27 @@ namespace {
 const int kReconnectRetries = 25;
 const int kReconnectDelaySec = 2;
 
+/* Portrait is the same pixel count rotated, so it goes out at the bitrate the
+ * desktop stream is tuned to, as the desktop app does; the relay's figure for
+ * the canvas is the ceiling. The uplink then carries twice the desktop rate
+ * with both canvases on, not the desktop rate plus a fixed 6000, which no
+ * ordinary upload takes. On the relay that is the most it sends; the upload
+ * budget holds it lower when the line needs it to. */
+int portraitVideoKbps()
+{
+	const struct dsr_canvas_limits &limits = dsr_limits_get()->portrait;
+	const int desktopKbps = dsr_get_configured_bitrate_kbps();
+	return desktopKbps > 0 ? std::min(desktopKbps, limits.video_kbps) : limits.video_kbps;
+}
+
 } // namespace
+
+int VerticalCanvas::plannedRelayKbps() const
+{
+	if (!mobileAvailable() || !hasPortraitDests)
+		return 0;
+	return portraitVideoKbps();
+}
 
 /* obs_output_start returning true only means the request was accepted. The
  * output is not on air until it has connected, which is what this announces,
@@ -80,7 +102,7 @@ void VerticalCanvas::onOutputStopped(void *data, calldata_t *)
  * still brings the portrait feed up. */
 void VerticalCanvas::maybeStartOutput()
 {
-	if (!canvas || publishing())
+	if (!mobileAvailable() || publishing())
 		return;
 	if (portraitServer.isEmpty() || portraitKey.isEmpty() || !hasPortraitDests)
 		return;
@@ -97,7 +119,7 @@ void VerticalCanvas::maybeStartOutput()
  * driven from here. */
 bool VerticalCanvas::startDirect(const QString &server, const QString &key)
 {
-	if (!canvas || publishing() || server.isEmpty() || key.isEmpty())
+	if (!mobileAvailable() || publishing() || server.isEmpty() || key.isEmpty())
 		return false;
 
 	/* Set after the attempt, because starting tears down any previous one
@@ -132,30 +154,37 @@ void VerticalCanvas::setDirectPhase(DirectPhase phase)
 bool VerticalCanvas::startOutput(const QString &server, const QString &key, bool srt)
 {
 	ensureVideo();
-	video_t *video = obs_canvas_get_video(canvas);
+	obs_canvas_t *source = mobileCanvasRef();
+	video_t *video = source ? obs_canvas_get_video(source) : nullptr;
 	if (!video) {
+		if (source)
+			obs_canvas_release(source);
 		obs_log(LOG_WARNING, "portrait output skipped: canvas has no video mix");
 		return false;
 	}
 
 	releaseOutput();
+	outputCanvas = source;
+
+	/* The relay publish runs on this plugin's own output, as the desktop
+	 * stream does, so the two share one upload budget. A build without that
+	 * output, and the direct RTMP publish, use OBS's own. */
+#ifdef DSR_LADDER_OUTPUT
+	const bool ownOutput = srt;
+#else
+	const bool ownOutput = false;
+#endif
 
 	obs_data_t *serviceSettings = obs_data_create();
 	obs_data_set_string(serviceSettings, "server", server.toUtf8().constData());
 	obs_data_set_string(serviceSettings, "key", key.toUtf8().constData());
 	obs_data_set_bool(serviceSettings, "use_auth", false);
-	service = obs_service_create_private("rtmp_custom", "dsr_vertical_service", serviceSettings);
+	service = obs_service_create_private(ownOutput ? DSR_SERVICE_ID : "rtmp_custom", "dsr_vertical_service",
+					     serviceSettings);
 	obs_data_release(serviceSettings);
 
-	/* Portrait is the same pixel count rotated, so it goes out at the
-	 * bitrate the desktop stream is tuned to, as the desktop app does;
-	 * the relay's figure for the canvas is the ceiling. The uplink then
-	 * carries twice the desktop rate with both canvases on, not the
-	 * desktop rate plus a fixed 6000, which no ordinary upload takes.
-	 * The service adds the SRT essentials, repeated headers and ADTS. */
 	const struct dsr_canvas_limits &limits = dsr_limits_get()->portrait;
-	const int desktopKbps = dsr_get_configured_bitrate_kbps();
-	const int videoKbps = desktopKbps > 0 ? std::min(desktopKbps, limits.video_kbps) : limits.video_kbps;
+	const int videoKbps = portraitVideoKbps();
 	obs_data_t *videoSettings = obs_data_create();
 	obs_data_set_int(videoSettings, "bitrate", videoKbps);
 	obs_data_set_int(videoSettings, "keyint_sec", limits.keyint_sec);
@@ -164,10 +193,18 @@ bool VerticalCanvas::startOutput(const QString &server, const QString &key, bool
 	obs_data_set_int(audioSettings, "bitrate", limits.audio_kbps);
 
 	obs_service_apply_encoder_settings(service, videoSettings, audioSettings);
+	/* OBS's custom service asks for these over SRT; the relay's own leaves
+	 * the audio raw, which this plugin's muxer frames itself. */
+	if (ownOutput)
+		obs_data_set_bool(videoSettings, "repeat_headers", true);
 
 	/* The vertical stream's own track, so a source switched off in the
-	 * vertical sources panel is left out here and nowhere else. */
-	const DsrVerticalAudioTrack track = dsrVerticalAudioTrack();
+	 * vertical sources panel is left out here and nowhere else. Aitum's
+	 * canvas has no such panel and mixes its sources into every track, so
+	 * its program carries the stream's audio. */
+	const bool aitumAudio = deferring();
+	const DsrVerticalAudioTrack track = aitumAudio ? DsrVerticalAudioTrack{dsrStreamAudioMixer(), false}
+						       : dsrVerticalAudioTrack();
 	const char *encoderId = dsrPickH264EncoderId();
 	videoEncoder = obs_video_encoder_create(encoderId, "dsr_vertical_video", videoSettings, nullptr);
 	audioEncoder = obs_audio_encoder_create("ffmpeg_aac", "dsr_vertical_audio", audioSettings, (size_t)track.mixer,
@@ -180,14 +217,23 @@ bool VerticalCanvas::startOutput(const QString &server, const QString &key, bool
 		releaseOutput();
 		return false;
 	}
-	obs_log(LOG_INFO, "portrait output takes audio track %d%s", track.mixer + 1,
-		track.dedicated ? "" : " (shared with the stream; every track is in use)");
+	const char *why = track.dedicated ? "" : " (shared with the stream; every track is in use)";
+	if (aitumAudio)
+		why = " (the stream's own, for Aitum's canvas)";
+	obs_log(LOG_INFO, "portrait output takes audio track %d%s", track.mixer + 1, why);
 
 	obs_encoder_set_video(videoEncoder, video);
 	obs_encoder_set_audio(audioEncoder, obs_get_audio());
 
-	output =
-		obs_output_create(srt ? "ffmpeg_mpegts_muxer" : "rtmp_output", "dsr_vertical_output", nullptr, nullptr);
+#ifdef DSR_LADDER_OUTPUT
+	const char *outputType = ownOutput ? DSR_LADDER_OUTPUT_ID : "rtmp_output";
+#else
+	const char *outputType = srt ? "ffmpeg_mpegts_muxer" : "rtmp_output";
+#endif
+	obs_data_t *outputSettings = obs_data_create();
+	obs_data_set_int(outputSettings, "leg", DSR_UPLINK_MOBILE);
+	output = obs_output_create(outputType, "dsr_vertical_output", outputSettings, nullptr);
+	obs_data_release(outputSettings);
 	if (!output) {
 		obs_log(LOG_ERROR, "portrait output could not be created");
 		releaseOutput();
@@ -255,6 +301,10 @@ void VerticalCanvas::releaseOutput()
 	if (service) {
 		obs_service_release(service);
 		service = nullptr;
+	}
+	if (outputCanvas) {
+		obs_canvas_release(outputCanvas);
+		outputCanvas = nullptr;
 	}
 
 	directPublish = false;

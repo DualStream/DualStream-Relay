@@ -20,7 +20,22 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "relay-status.hpp"
 
+#include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMessageBox>
+#include <QSaveFile>
+#include <QSysInfo>
+#include <QUrl>
+#include <QUuid>
+
+#include <obs-frontend-api.h>
+#include <obs-module.h>
+#include <plugin-support.h>
+#include <util/platform.h>
+
+#include "vertical-canvas.hpp"
 
 namespace {
 const int kPollIntervalMs = 3000;
@@ -30,6 +45,47 @@ const int kOfflineAfterFailures = 2;
  * not arrived is confirmation, and past this point the honest thing to show is
  * the ordinary offline state rather than a spinner that never resolves. */
 const qint64 kEndConfirmTimeoutMs = 20000;
+/* This install's id for live claims: a UUID kept in the module config folder
+ * from first use. A folder that cannot be written keeps one id for this run. */
+QString deviceId()
+{
+	static QString id;
+	if (!id.isEmpty())
+		return id;
+
+	char *path = obs_module_config_path("device.json");
+	const QString file = path ? QString::fromUtf8(path) : QString();
+	bfree(path);
+
+	if (!file.isEmpty()) {
+		QFile in(file);
+		if (in.open(QIODevice::ReadOnly)) {
+			const QString saved =
+				QJsonDocument::fromJson(in.readAll()).object().value(QStringLiteral("id")).toString();
+			if (!QUuid::fromString(saved).isNull()) {
+				id = saved;
+				return id;
+			}
+		}
+	}
+
+	id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+	if (!file.isEmpty()) {
+		char *dir = obs_module_config_path("");
+		if (dir) {
+			os_mkdirs(dir);
+			bfree(dir);
+		}
+		QSaveFile out(file);
+		const bool saved = out.open(QIODevice::WriteOnly) &&
+				   out.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), id}}).toJson()) >= 0 &&
+				   out.commit();
+		if (!saved)
+			obs_log(LOG_WARNING, "device id not saved; using one for this run");
+	}
+	return id;
+}
+
 } // namespace
 
 int dsrDestStateRank(const QString &state)
@@ -117,7 +173,11 @@ void RelayStatus::pollNow()
 		return;
 
 	pollInFlight = true;
-	auth->get(QStringLiteral("/api/relay/sessions/current"), [this](const DsrApiResult &result) {
+	/* The device id makes the answer say whether another device has taken
+	 * this install's show (claimTaken). */
+	const QString path = QStringLiteral("/api/relay/sessions/current?deviceId=") +
+			     QString::fromUtf8(QUrl::toPercentEncoding(deviceId()));
+	auth->get(path, [this](const DsrApiResult &result) {
 		pollInFlight = false;
 		handleFrame(result);
 	});
@@ -154,6 +214,12 @@ void RelayStatus::handleFrame(const DsrApiResult &result)
 
 	available = true;
 	lastSuccess = QDateTime::currentDateTime();
+
+	if (result.body.value(QStringLiteral("claimTaken")).toBool() && !claimTakenFlag &&
+	    obs_frontend_streaming_active()) {
+		handleClaimTaken(result.body.value(QStringLiteral("claimTakenBy")).toString());
+		return;
+	}
 
 	const QJsonValue statusValue = result.body.value(QStringLiteral("status"));
 	if (!statusValue.isObject()) {
@@ -201,7 +267,9 @@ void RelayStatus::handleFrame(const DsrApiResult &result)
 
 void RelayStatus::requestEnd()
 {
-	if (!auth->signedIn() || endingFlag)
+	/* After a take-over the session belongs to the device that took it:
+	 * ending it here would end that device's show. */
+	if (!auth->signedIn() || endingFlag || claimTakenFlag)
 		return;
 
 	/* Set the flag before the call returns: STREAMING_STOPPING arrives
@@ -222,4 +290,69 @@ void RelayStatus::requestEnd()
 		 * safety poll keeps that prompt when the timer is off. */
 		pollNow();
 	});
+}
+
+void RelayStatus::claimLive()
+{
+	claimTakenFlag = false;
+	if (!auth->signedIn())
+		return;
+
+	QJsonArray canvases{QStringLiteral("landscape")};
+	VerticalCanvas *vertical = VerticalCanvas::instance();
+	if (vertical && vertical->mobileAvailable() &&
+	    (vertical->hasPortraitDestinations() || vertical->hasDualFormatDestination()))
+		canvases.append(QStringLiteral("portrait"));
+
+	QString label = QSysInfo::machineHostName().trimmed();
+	if (label.isEmpty())
+		label = QStringLiteral("OBS");
+
+	const QJsonObject body{
+		{QStringLiteral("deviceId"), deviceId()},
+		{QStringLiteral("deviceLabel"), label},
+		{QStringLiteral("client"), QStringLiteral("obs")},
+		{QStringLiteral("mode"), QStringLiteral("relay")},
+		{QStringLiteral("canvases"), canvases},
+		{QStringLiteral("takeover"), true},
+	};
+	/* Fails open: a claim the website cannot answer changes nothing about
+	 * this stream. */
+	auth->post(QStringLiteral("/api/stream/claim"), body, [](const DsrApiResult &result) {
+		if (!result.ok())
+			obs_log(LOG_INFO, "live claim not recorded (%d)", result.status);
+	});
+}
+
+void RelayStatus::releaseLive()
+{
+	if (!auth->signedIn())
+		return;
+	auth->post(QStringLiteral("/api/stream/claim/release"), QJsonObject{{QStringLiteral("deviceId"), deviceId()}},
+		   [](const DsrApiResult &) {});
+}
+
+/* Another device went live on this account and took the show. Stop OBS
+ * without the end call, show the past session as gone, and say why. */
+void RelayStatus::handleClaimTaken(const QString &device)
+{
+	claimTakenFlag = true;
+	obs_log(LOG_WARNING, "another device took this account's live show; stopping the stream");
+
+	sessionStatusValue.clear();
+	startedAtValue = QDateTime();
+	protectedSinceValue = QDateTime();
+	destStates.clear();
+
+	obs_frontend_streaming_stop();
+	emit claimTakenBy(device);
+	emit updated();
+
+	const QString who = device.isEmpty() ? QString::fromUtf8(obs_module_text("LiveClaim.AnotherDevice")) : device;
+	QMessageBox *box = new QMessageBox(QMessageBox::Information, QString::fromUtf8(obs_module_text("LiveClaim.TakenTitle")),
+					   QString::fromUtf8(obs_module_text("LiveClaim.TakenBody")).arg(who), QMessageBox::Ok,
+					   static_cast<QWidget *>(obs_frontend_get_main_window()));
+	box->setAttribute(Qt::WA_DeleteOnClose);
+	box->setModal(false);
+	box->show();
 }

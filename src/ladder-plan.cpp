@@ -105,7 +105,8 @@ QString text(const char *key)
 
 } // namespace
 
-enum dsr_ladder_outcome dsrLadderAskPlan(struct dsr_ladder_spec *out, const volatile bool *abort_flag)
+enum dsr_ladder_outcome dsrLadderAskPlan(struct dsr_ladder_spec *out, const QByteArray &ebConfigId,
+					 const volatile bool *abort_flag)
 {
 	memset(out, 0, sizeof(*out));
 
@@ -132,7 +133,12 @@ enum dsr_ladder_outcome dsrLadderAskPlan(struct dsr_ladder_spec *out, const vola
 	 * one the website plans against no limit, and a rung this machine
 	 * cannot open fails at encoder creation with its own message. */
 	body.insert(QStringLiteral("encoderSessionsAvailable"), QJsonValue());
-	body.insert(QStringLiteral("ebConfigId"), QJsonValue());
+	/* A Twitch ladder already prepared for this canvas is folded in by
+	 * naming it here. The relay checks it against the canvas and refuses
+	 * the plan outright rather than planning around rungs that cannot be
+	 * encoded from it. */
+	body.insert(QStringLiteral("ebConfigId"),
+		    ebConfigId.isEmpty() ? QJsonValue() : QJsonValue(QString::fromUtf8(ebConfigId)));
 	body.insert(QStringLiteral("mode"), QStringLiteral("replace"));
 
 	QByteArray base;
@@ -161,6 +167,11 @@ enum dsr_ladder_outcome dsrLadderAskPlan(struct dsr_ladder_spec *out, const vola
 		 * plans existed. Nothing is said to the streamer about it. */
 		obs_log(LOG_INFO, "contribution plan not granted (%s); publishing a single picture",
 			code.isEmpty() ? QByteArray::number(reply.status).constData() : code.toUtf8().constData());
+		/* A ladder was prepared for a plan that is not coming. Left on
+		 * file the relay would build the next session around a
+		 * configuration this one never sent. */
+		if (!ebConfigId.isEmpty())
+			dsr_ladder_discard(abort_flag);
 		return DSR_LADDER_NONE;
 	}
 

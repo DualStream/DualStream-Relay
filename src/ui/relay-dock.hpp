@@ -29,6 +29,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <obs-frontend-api.h>
 
+#include "../ladder.h"
 #include "../relay-auth.hpp"
 #include "../relay-output.h"
 #include "../relay-destinations.hpp"
@@ -49,6 +50,8 @@ class QVBoxLayout;
  * the profile's stream output to the relay with the user's consent, reports
  * what the relay is doing, and ends the session cleanly when OBS stops. It
  * never carries video and never adds a second start control. */
+class AitumBridge;
+
 class RelayDock : public QWidget {
 	Q_OBJECT
 
@@ -120,18 +123,29 @@ private:
 	void openAddDialog();
 	void firstRunShow();
 	bool keyMismatch() const;
+	/* Whether the cached ingest target belongs to the account signed in
+	 * now. Age alone cannot answer that: a target fetched seconds ago is
+	 * still the wrong one once a different account signs in. */
+	bool targetUsable() const;
 	void repairStreamKey();
 	void endEverything();
 	QString environmentSignature() const;
 	QString blockingSetupIssue() const;
 	QString connectedAccountNote() const;
 	QString streamStopNotice() const;
+	/* OBS is publishing and the signed-in account has no session to show
+	 * for it, which means the video is arriving somewhere this account
+	 * cannot see. */
+	QString publishingWithoutSessionNote() const;
 	/* The mobile side of the stream: off when a destination wants it, or
 	 * on with nothing taking it. Fills the banner and returns true when
 	 * there is something to say. */
 	bool mobileNote(QString &text, QString &actionText, std::function<void()> &action);
 	/* Whether the next stream carries a Twitch dual format ladder. */
 	bool ladderWanted() const;
+	/* Whether a Twitch destination takes the desktop canvas on its own,
+	 * and whether anything else takes that canvas too. */
+	enum dsr_twitch_desktop twitchDesktop() const;
 	bool plansAllowed() const;
 	void discardStalePlan();
 	QString ladderNote() const;
@@ -167,6 +181,7 @@ private:
 	RelayAuth *auth;
 	RelayDestinations *destinations;
 	RelayStatus *status;
+	AitumBridge *aitumBridge = nullptr;
 
 	/* header */
 	QLabel *statusPill;
@@ -254,6 +269,14 @@ private:
 	QString rtmpsServer;
 	QString rtmpsKey;
 	qint64 targetFetchedAtMs = 0;
+	/* The account the target was fetched for, and so the account whose
+	 * ingest path the profile publishes to until something writes
+	 * another. A target that outlives a sign-in would send this account's
+	 * video into the previous account's session, where its destinations
+	 * are not. Kept when the target is dropped, because a name that is no
+	 * longer this account is the proof the key is the wrong one; empty
+	 * means no target has ever been fetched and nothing is known. */
+	QString targetAccount;
 	bool targetFetched = false;
 	bool targetFetchInFlight = false;
 
@@ -269,6 +292,10 @@ private:
 	 * output itself, which is the only thing that knows whether it has
 	 * taken the service yet. */
 	bool streamStarting = false;
+
+	/* Why the last start was refused, empty when none was. Shown until
+	 * a usable target lands or the next stream starts. */
+	QString startRefusal;
 
 	/* A route request waiting on the ingest target. Holds off a second
 	 * one, which would otherwise apply the route and ask about the

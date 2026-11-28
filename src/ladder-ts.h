@@ -64,6 +64,16 @@ bool dsr_ts_mux_add_video(struct dsr_ts_mux *mux, const uint8_t *parameter_sets,
 bool dsr_ts_mux_add_audio(struct dsr_ts_mux *mux, const uint8_t *config, size_t size, uint32_t sample_rate,
 			  size_t channels);
 
+/* Whether a rendition still has no parameter sets to splice ahead of its
+ * keyframes. Several encoders take theirs out of the first packet they
+ * encode, so they have none to give while the output is starting and the
+ * declaration above comes back empty. The parameter sets are then offered
+ * again from the first packet of that rendition, where they certainly
+ * exist, because a keyframe carrying neither its own nor a spliced header
+ * is dropped by the relay, and every frame behind it with it. */
+bool dsr_ts_mux_video_needs_header(const struct dsr_ts_mux *mux, size_t index);
+bool dsr_ts_mux_set_video_header(struct dsr_ts_mux *mux, size_t index, const uint8_t *parameter_sets, size_t size);
+
 bool dsr_ts_mux_write_video(struct dsr_ts_mux *mux, size_t index, const uint8_t *data, size_t size, int64_t pts,
 			    int64_t dts, bool keyframe);
 bool dsr_ts_mux_write_audio(struct dsr_ts_mux *mux, size_t index, const uint8_t *data, size_t size, int64_t pts);

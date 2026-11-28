@@ -50,11 +50,10 @@ namespace {
  * rather than an OAuth connection. Same values the DualStream desktop app
  * uses, so a destination set up in either place points at the same host. The
  * field stays editable: these are stable but not guaranteed, and a user given
- * a different one by the platform has to be able to use it. */
+ * a different one by the platform has to be able to use it. TikTok has none:
+ * it issues a server URL with every stream key, so the field starts empty. */
 QString presetServer(const QString &preset)
 {
-	if (preset == QLatin1String("tiktok"))
-		return QStringLiteral("rtmp://push.live.tiktok.com/live/");
 	if (preset == QLatin1String("facebook") || preset == QLatin1String("facebook_reels"))
 		return QStringLiteral("rtmps://live-api-s.facebook.com:443/rtmp/");
 	return QString();
@@ -75,6 +74,8 @@ const char *presetHelpKey(const QString &preset)
 {
 	if (preset == QLatin1String("facebook") || preset == QLatin1String("facebook_reels"))
 		return "Destinations.Help.Facebook";
+	if (preset == QLatin1String("tiktok"))
+		return "Destinations.Help.TikTok";
 	return "";
 }
 

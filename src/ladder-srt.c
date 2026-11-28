@@ -144,9 +144,11 @@ static bool set_int_option(SRTSOCKET socket, SRT_SOCKOPT option, const char *nam
 	return true;
 }
 
-static bool set_socket_options(SRTSOCKET socket, const char *stream_id, int latency_ms)
+static bool set_socket_options(SRTSOCKET socket, const char *stream_id, int latency_ms, enum dsr_srt_pacing pacing)
 {
-	const int64_t no_limit = -1;
+	/* Paced at the measured input rate plus 25%, the same as the plain
+	 * stream (see dsr_srt_prepare), or left to the caller. */
+	const int64_t max_bandwidth = pacing == DSR_SRT_PACED ? 0 : -1;
 	const SRT_TRANSTYPE live = SRTT_LIVE;
 
 	if (srt_setsockopt(socket, 0, SRTO_TRANSTYPE, &live, sizeof(live)) < 0)
@@ -160,7 +162,7 @@ static bool set_socket_options(SRTSOCKET socket, const char *stream_id, int late
 	    !set_int_option(socket, SRTO_CONNTIMEO, "SRTO_CONNTIMEO", CONNECT_TIMEOUT_MS) ||
 	    !set_int_option(socket, SRTO_SNDTIMEO, "SRTO_SNDTIMEO", latency_ms + SEND_TIMEOUT_MARGIN_MS))
 		return false;
-	if (srt_setsockopt(socket, 0, SRTO_MAXBW, &no_limit, sizeof(no_limit)) < 0)
+	if (srt_setsockopt(socket, 0, SRTO_MAXBW, &max_bandwidth, sizeof(max_bandwidth)) < 0)
 		return false;
 	/* The stream id names the ingest path. It opens with a '#', which is
 	 * why it must never ride inside the URL. */
@@ -202,8 +204,8 @@ static SRTSOCKET take_socket(struct dsr_srt_link *link)
 	return socket;
 }
 
-bool dsr_srt_connect(struct dsr_srt_link *link, const char *server_url, const char *stream_id, char *error,
-		     size_t error_len)
+bool dsr_srt_connect(struct dsr_srt_link *link, const char *server_url, const char *stream_id,
+		     enum dsr_srt_pacing pacing, char *error, size_t error_len)
 {
 	char host[256];
 	char port[8];
@@ -213,11 +215,15 @@ bool dsr_srt_connect(struct dsr_srt_link *link, const char *server_url, const ch
 		return false;
 	}
 
-	if (srt_startup() < 0) {
-		set_error(error, error_len, srt_getlasterror_str());
-		return false;
+	/* Once per link: destroy pairs it with one cleanup, however many
+	 * connections the link made. */
+	if (!link->started) {
+		if (srt_startup() < 0) {
+			set_error(error, error_len, srt_getlasterror_str());
+			return false;
+		}
+		link->started = true;
 	}
-	link->started = true;
 
 	struct addrinfo hints;
 	memset(&hints, 0, sizeof(hints));
@@ -239,7 +245,7 @@ bool dsr_srt_connect(struct dsr_srt_link *link, const char *server_url, const ch
 		SRTSOCKET candidate = srt_create_socket();
 		if (candidate == SRT_INVALID_SOCK)
 			continue;
-		if (!set_socket_options(candidate, stream_id, latency_ms)) {
+		if (!set_socket_options(candidate, stream_id, latency_ms, pacing)) {
 			failure = srt_getlasterror_str();
 			srt_close(candidate);
 			continue;
@@ -289,6 +295,42 @@ bool dsr_srt_send(struct dsr_srt_link *link, const uint8_t *data, size_t len)
 	if (!link->aborted)
 		obs_log(LOG_WARNING, "srt send failed: %s", srt_getlasterror_str());
 	return false;
+}
+
+bool dsr_srt_counters(struct dsr_srt_link *link, struct dsr_srt_counters *out)
+{
+	if (!link)
+		return false;
+	pthread_mutex_lock(&link->mutex);
+	const SRTSOCKET socket = link->socket;
+	pthread_mutex_unlock(&link->mutex);
+	if (socket == SRT_INVALID_SOCK || srt_getsockstate(socket) != SRTS_CONNECTED)
+		return false;
+
+	SRT_TRACEBSTATS stats;
+	memset(&stats, 0, sizeof(stats));
+	if (srt_bstats(socket, &stats, 0) < 0)
+		return false;
+	out->sent = stats.pktSentTotal > 0 ? (uint64_t)stats.pktSentTotal : 0;
+	out->retransmitted = stats.pktRetransTotal > 0 ? (uint64_t)stats.pktRetransTotal : 0;
+	out->lost = stats.pktSndLossTotal > 0 ? (uint64_t)stats.pktSndLossTotal : 0;
+	out->dropped = stats.pktSndDropTotal > 0 ? (uint64_t)stats.pktSndDropTotal : 0;
+	out->acks = stats.pktRecvACKTotal > 0 ? (uint64_t)stats.pktRecvACKTotal : 0;
+	out->rtt_ms = stats.msRTT;
+	/* The relay's window as this sender sees it; both sides agree on the
+	 * larger of their two figures. */
+	const int window = stats.msSndTsbPdDelay > 0 ? stats.msSndTsbPdDelay : stats.msRcvTsbPdDelay;
+	out->window_ms = window > 0 ? (uint32_t)window : 0;
+	return true;
+}
+
+void dsr_srt_close(struct dsr_srt_link *link)
+{
+	if (!link)
+		return;
+	const SRTSOCKET socket = take_socket(link);
+	if (socket != SRT_INVALID_SOCK)
+		srt_close(socket);
 }
 
 void dsr_srt_abort(struct dsr_srt_link *link)

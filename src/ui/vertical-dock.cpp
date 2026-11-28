@@ -90,6 +90,18 @@ VerticalDock::VerticalDock(VerticalCanvas *manager, QWidget *parent) : QWidget(p
 	liveLayout->addWidget(goLiveBar);
 	stack->addWidget(livePage);
 
+	/* Aitum keeps the mobile canvas and its own docks are where that
+	 * picture is built, so this one only says where it comes from. */
+	aitumPage = new QWidget;
+	QVBoxLayout *aitumLayout = new QVBoxLayout(aitumPage);
+	aitumLayout->setContentsMargins(12, 12, 12, 12);
+	aitumBody = new QLabel;
+	aitumBody->setObjectName(QStringLiteral("bodyText"));
+	aitumBody->setWordWrap(true);
+	aitumLayout->addWidget(aitumBody);
+	aitumLayout->addStretch(1);
+	stack->addWidget(aitumPage);
+
 	connect(goLiveButton, &QPushButton::clicked, this, &VerticalDock::toggleDirect);
 	connect(setupButton, &QPushButton::clicked, this, [this]() { toggleEnabled(true); });
 	connect(manager, &VerticalCanvas::changed, this, &VerticalDock::refreshAll);
@@ -123,7 +135,8 @@ void VerticalDock::showEvent(QShowEvent *event)
  * turning it off on purpose. */
 void VerticalDock::tryAutoEnable()
 {
-	if (!isVisible() || manager->enabled() || !manager->ready() || dsrReadFlag(kVerticalOffFlag))
+	if (!isVisible() || manager->enabled() || manager->deferring() || !manager->ready() ||
+	    dsrReadFlag(kVerticalOffFlag))
 		return;
 	manager->setEnabled(true);
 }
@@ -131,6 +144,14 @@ void VerticalDock::tryAutoEnable()
 void VerticalDock::refreshAll()
 {
 	tryAutoEnable();
+
+	if (manager->deferring()) {
+		aitumBody->setText(dsrText("Vertical.AitumBody").arg(manager->aitumCanvasName()));
+		stack->setCurrentWidget(aitumPage);
+		preview->setCanvas(nullptr);
+		goLiveBar->setVisible(false);
+		return;
+	}
 
 	const bool on = manager->enabled();
 	stack->setCurrentIndex(on ? 1 : 0);

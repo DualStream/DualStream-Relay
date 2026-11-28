@@ -26,6 +26,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "../relay-status.hpp"
 
 class QCheckBox;
+class QJsonObject;
 class QLabel;
 class QPushButton;
 class RelaySlate;
@@ -49,6 +50,13 @@ signals:
 private:
 	QVBoxLayout *addCard(QVBoxLayout *root, const char *headerKey);
 	void buildAccountCard(QVBoxLayout *root);
+
+	/* Implemented in settings-accounts.cpp. */
+	void buildAccountsCard(QVBoxLayout *root);
+	void loadAccounts();
+	QWidget *makeAccountRow(const QJsonObject &account);
+	void switchAccount(const QString &id, const QString &name, bool endOtherStreams);
+	void showAccountsNote(const QString &text);
 	void buildStreamingCard(QVBoxLayout *root);
 	void buildProtectionCard(QVBoxLayout *root);
 
@@ -78,6 +86,10 @@ private:
 	QCheckBox *protectionCheck = nullptr;
 	QLabel *protectionNote = nullptr;
 	bool protectionLoaded = false;
+
+	QLabel *accountsInUse = nullptr;
+	QVBoxLayout *accountsList = nullptr;
+	QLabel *accountsNote = nullptr;
 
 	RelaySlate *slates = nullptr;
 	QLabel *slateState = nullptr;

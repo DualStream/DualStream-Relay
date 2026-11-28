@@ -53,6 +53,8 @@ PlatformMarkStyle platformMarkStyle(const QString &key)
 		return {QColor(0x18, 0x77, 0xF2), QColor(0xFF, 0xFF, 0xFF)};
 	if (key == QLatin1String("tiktok"))
 		return {QColor(0x01, 0x01, 0x01), QColor(0xFF, 0xFF, 0xFF)};
+	if (key == QLatin1String("x"))
+		return {QColor(0x00, 0x00, 0x00), QColor(0xFF, 0xFF, 0xFF)};
 	return {QColor(0x80, 0x80, 0x80), QColor(0xFF, 0xFF, 0xFF)};
 }
 
@@ -61,7 +63,7 @@ PlatformMarkStyle platformMarkStyle(const QString &key)
 QString dsrPlatformKey(const QString &platform)
 {
 	if (platform == QLatin1String("twitch") || platform == QLatin1String("youtube") ||
-	    platform == QLatin1String("kick") || platform == QLatin1String("tiktok"))
+	    platform == QLatin1String("kick") || platform == QLatin1String("tiktok") || platform == QLatin1String("x"))
 		return platform;
 	if (platform == QLatin1String("facebook") || platform == QLatin1String("facebook_reels"))
 		return QStringLiteral("facebook");
@@ -82,6 +84,8 @@ QString dsrPlatformName(const QString &platform)
 		return QStringLiteral("Facebook");
 	if (platform == QLatin1String("facebook_reels"))
 		return QStringLiteral("Facebook Reels");
+	if (platform == QLatin1String("x"))
+		return QStringLiteral("X");
 	return QString();
 }
 

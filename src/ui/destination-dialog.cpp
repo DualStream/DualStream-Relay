@@ -51,14 +51,15 @@ QStringList DestinationDialog::allowedCanvases(const QString &platform)
 	 * portrait programs together, which the relay serves from a ladder
 	 * this plugin encodes. A build without that output must not offer it,
 	 * or the relay would wait for renditions that never arrive. Kick has
-	 * no portrait ingest at all. The server accepts every combination, so
-	 * the gate lives here. */
+	 * no portrait ingest at all, and the relay goes live on X with the
+	 * desktop picture alone. The server accepts every combination, so the
+	 * gate lives here. */
 	if (platform == QLatin1String("twitch")) {
 		if (dsr_ladder_available())
 			return {QStringLiteral("landscape"), QStringLiteral("both")};
 		return {QStringLiteral("landscape")};
 	}
-	if (platform == QLatin1String("kick"))
+	if (platform == QLatin1String("kick") || platform == QLatin1String("x"))
 		return {QStringLiteral("landscape")};
 	return {QStringLiteral("landscape"), QStringLiteral("portrait"), QStringLiteral("both")};
 }

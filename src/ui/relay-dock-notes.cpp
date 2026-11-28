@@ -111,7 +111,7 @@ bool RelayDock::mobileNote(QString &text, QString &actionText, std::function<voi
 			wantsMobile = true;
 	}
 
-	if (!vertical->enabled()) {
+	if (!vertical->mobileAvailable()) {
 		/* Off on purpose is a choice that stands. Off because the
 		 * vertical dock was never opened is a gap, and a destination
 		 * waiting on the canvas makes it one that costs a platform. */
@@ -143,17 +143,50 @@ bool RelayDock::ladderWanted() const
 {
 	/* The relay's own service type is what asks for the output, so a
 	 * profile still on the generic custom service cannot want a ladder. */
-	if (!dsr_ladder_available() || !auth->signedIn() || !targetFetched || !dsr_route_is_relay() ||
+	if (!dsr_ladder_available() || !auth->signedIn() || !targetUsable() || !dsr_route_is_relay() ||
 	    dsr_route_needs_upgrade())
 		return false;
 	VerticalCanvas *vertical = VerticalCanvas::instance();
-	if (!vertical || !vertical->enabled())
+	if (!vertical || !vertical->mobileAvailable())
 		return false;
 	for (const DsrDestination &dest : destinations->list()) {
 		if (dest.enabled && dest.platform == QLatin1String("twitch") && dest.canvas == QLatin1String("both"))
 			return true;
 	}
 	return false;
+}
+
+/* A Twitch destination that receives the desktop canvas and nothing else is
+ * shown one quality unless Twitch is given a ladder for that canvas. A
+ * destination set to both canvases receives the desktop one alone while
+ * mobile is off, which is the same stream to a viewer and is counted here as
+ * such. Dual format, where it applies, owns the session and carries Twitch's
+ * mobile rungs with it, so it is not this. */
+enum dsr_twitch_desktop RelayDock::twitchDesktop() const
+{
+	if (!dsr_ladder_available() || !auth->signedIn() || !targetUsable() || !dsr_route_is_relay() ||
+	    dsr_route_needs_upgrade())
+		return DSR_TWITCH_DESKTOP_NONE;
+	if (ladderWanted())
+		return DSR_TWITCH_DESKTOP_NONE;
+	VerticalCanvas *vertical = VerticalCanvas::instance();
+	const bool mobile = vertical && vertical->mobileAvailable();
+	bool twitch = false;
+	int onDesktop = 0;
+	for (const DsrDestination &dest : destinations->list()) {
+		if (!dest.enabled || dest.canvas == QLatin1String("portrait"))
+			continue;
+		onDesktop++;
+		if (dest.platform == QLatin1String("twitch") &&
+		    (dest.canvas == QLatin1String("landscape") || !mobile))
+			twitch = true;
+	}
+	if (!twitch)
+		return DSR_TWITCH_DESKTOP_NONE;
+	/* Alone on the canvas, Twitch's ladder can be the whole contribution.
+	 * Sharing it, every other destination still needs a rendition of its
+	 * own, and only a plan carries both. */
+	return onDesktop == 1 ? DSR_TWITCH_DESKTOP_ALONE : DSR_TWITCH_DESKTOP_SHARED;
 }
 
 /* Whether the relay would grant this account a contribution plan: the
@@ -164,7 +197,7 @@ bool RelayDock::ladderWanted() const
  * video settings and a closed dock is watching for nothing. */
 bool RelayDock::plansAllowed() const
 {
-	if (!dsr_ladder_available() || !auth->signedIn() || !targetFetched || !dsr_route_is_relay() ||
+	if (!dsr_ladder_available() || !auth->signedIn() || !targetUsable() || !dsr_route_is_relay() ||
 	    dsr_route_needs_upgrade())
 		return false;
 	return destinations->planCapable();
@@ -179,6 +212,10 @@ QString RelayDock::ladderNote() const
 	 * Twitch broadcast, the other is a size per destination. */
 	if (dsr_ladder_dual_format())
 		return QString(dsrText("Ladder.Active")).arg((int)renditions);
+	/* Twitch's own ladder on the desktop canvas alone: one platform, the
+	 * qualities Twitch gave it, and no second canvas in it. */
+	if (dsr_ladder_desktop_ladder_active())
+		return QString(dsrText("Ladder.TwitchDesktop")).arg((int)renditions);
 	/* A plan is worth naming the sizes of. They are the whole point of
 	 * it, and a count on its own says nothing about what any platform
 	 * actually received. */
@@ -217,6 +254,27 @@ void RelayDock::pushLadderAuth()
 	dsr_ladder_set_auth(base.constData(), bearer.constData());
 }
 
+/* How long a live stream may show no session before it is worth saying. The
+ * session row appears within a second or two of the publish; this is wide
+ * enough that a slow go-live or one status poll going missing never raises
+ * it, and short enough that nobody streams to nowhere for long. */
+static const qint64 kNoSessionGraceMs = 30 * 1000;
+
+QString RelayDock::publishingWithoutSessionNote() const
+{
+	if (!auth->signedIn() || !dsr_route_is_relay() || !obs_frontend_streaming_active())
+		return QString();
+	/* An unreachable status API cannot tell a missing session from an
+	 * unanswered question, and saying the stream is lost on the strength
+	 * of an outage would be worse than saying nothing. */
+	if (!status->reachable() || status->hasSession() || status->ending())
+		return QString();
+	if (localStreamStartMs == 0 ||
+	    QDateTime::currentMSecsSinceEpoch() - localStreamStartMs < kNoSessionGraceMs)
+		return QString();
+	return dsrText("Warning.StreamNotOnThisAccount");
+}
+
 QString RelayDock::blockingSetupIssue() const
 {
 	if (!dsr_route_is_relay())
@@ -244,8 +302,11 @@ QString RelayDock::blockingSetupIssue() const
 			return QString(dsrText("Warning.AudioCodec")).arg(name.toUpper());
 	}
 
-	/* Twitch dictates the dual format ladder and refuses a fractional
-	 * frame rate outright, at the moment Start Streaming is pressed. */
+	/* Twitch dictates its ladder and takes whole-number frame rates only.
+	 * Dual format has nothing to fall back on and is worth stopping for.
+	 * A destination on the desktop canvas quietly gets the one rendition
+	 * it always got, and the session note says so afterwards, so there is
+	 * nothing to hold up a start for. */
 	if (ladderWanted()) {
 		struct obs_video_info video;
 		if (obs_get_video_info(&video) && video.fps_den > 0 && video.fps_num % video.fps_den != 0) {

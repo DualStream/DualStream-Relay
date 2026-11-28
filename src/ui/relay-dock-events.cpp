@@ -34,6 +34,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "../ladder.h"
 #include "../relay-output.h"
 #include "../relay-profile.h"
+#include "../vertical-canvas.hpp"
+#ifdef DSR_LADDER_OUTPUT
+#include "../uplink-session.h"
+#endif
 #include "dsr-ui-common.hpp"
 #include "relay-dock-text.hpp"
 
@@ -67,10 +71,27 @@ void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
 		firstRunShow();
 		refreshAll();
 		break;
-	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
+	case OBS_FRONTEND_EVENT_STREAMING_STARTING: {
 		auth->ensureFreshToken();
 		pushLadderAuth();
+		/* The rate this profile is set to send. A Twitch ladder is held to
+		 * it, so turning one on never asks the link for more than it was
+		 * already carrying. Read here because a profile may have been
+		 * edited since the dock last looked. */
+		struct dsr_encoder_settings encoder;
+		dsr_ladder_set_uplink_kbps(dsr_encoder_read(&encoder) ? encoder.video_bitrate_kbps : 0);
+#ifdef DSR_LADDER_OUTPUT
+		/* The mobile publish starts once this stream is up, on the same
+		 * line, so the upload probe asks for both. */
+		{
+			VerticalCanvas *vertical = VerticalCanvas::instance();
+			const int mobileKbps = vertical && dsr_route_is_relay() ? vertical->plannedRelayKbps() : 0;
+			dsr_uplink_set_mobile_plan(mobileKbps > 0 ? (uint32_t)mobileKbps : 0);
+		}
+#endif
 		discardStalePlan();
+		if (dsr_route_is_relay())
+			status->claimLive();
 		dsr_ladder_begin_session();
 		dsr_stream_watch_clear();
 		dsr_stream_watch_arm();
@@ -84,6 +105,30 @@ void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
 		 * that write and before the connection opens, so it is the one
 		 * moment the key can be put right for this stream. */
 		repairStreamKey();
+		/* Nothing may publish to the relay on a key this account
+		 * cannot be shown to own. A key left behind by the previous
+		 * account is accepted by the relay, opens a session under that
+		 * account, and serves its destinations, so OBS reports a
+		 * healthy stream that none of these destinations receives.
+		 * The start is refused instead, and the fetch below brings
+		 * back the key that makes the next one work. */
+		/* Not knowing is not the same as knowing it is wrong. A
+		 * profile whose key has never been checked against this
+		 * account is left alone, so an unreachable API never costs a
+		 * stream; a key fetched for someone else is refused. */
+		const bool otherAccount = !targetAccount.isEmpty() && targetAccount != auth->email();
+		if (auth->signedIn() && dsr_route_is_relay() && (otherAccount || keyMismatch())) {
+			startRefusal = dsrText("Warning.IngestNotThisAccount");
+			obs_log(LOG_WARNING, "refusing to start: the stream key is not this account's relay ingest");
+			QMetaObject::invokeMethod(
+				this,
+				[]() {
+					obs_frontend_streaming_stop();
+				},
+				Qt::QueuedConnection);
+		} else {
+			startRefusal.clear();
+		}
 		/* The ingest key can have been rotated since it was last
 		 * fetched, from the web or from another install. This answer
 		 * arrives after the output has the service, so it cannot
@@ -95,6 +140,7 @@ void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
 		});
 		streamStarting = false;
 		break;
+	}
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
 		dsr_stream_watch_arm();
 		localStreamStartMs = QDateTime::currentMSecsSinceEpoch();
@@ -114,6 +160,7 @@ void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
 		streamStarting = false;
 		localStreamStartMs = 0;
 		status->setLivePolling(false);
+		status->releaseLive();
 		/* Backstop for a missed STOPPING event, and the poll that
 		 * clears the Ending state. */
 		if (auth->signedIn() && status->hasSession() && !status->ending())

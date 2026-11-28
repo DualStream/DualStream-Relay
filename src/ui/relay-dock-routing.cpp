@@ -160,8 +160,11 @@ void RelayDock::fetchIngestTarget(std::function<void(bool)> done)
 		applyRelayLimits(target.value(QStringLiteral("limits")).toObject());
 
 		targetFetched = !targetServer.isEmpty() && !targetKey.isEmpty();
-		if (targetFetched)
+		if (targetFetched) {
 			targetFetchedAtMs = QDateTime::currentMSecsSinceEpoch();
+			targetAccount = auth->email();
+			startRefusal.clear();
+		}
 		refreshUi();
 		finishTargetFetch(targetFetched);
 	});
@@ -209,7 +212,7 @@ void RelayDock::routeToRelay()
 	if (!routeChangeAllowed())
 		return;
 
-	if (targetFetched) {
+	if (targetUsable()) {
 		applyRoute();
 		return;
 	}

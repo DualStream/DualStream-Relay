@@ -53,6 +53,16 @@ public:
 	void pollNow();
 	void requestEnd();
 
+	/* One live show per paid account (website lib/live-claims.ts). The
+	 * stream claims the account for this install as it starts; pressing
+	 * Start Streaming is the intent, so a show on another device that
+	 * shares a canvas ends. The live poll then hears when another device
+	 * takes the show from this one: OBS stops, and the relay session,
+	 * which belongs to that device now, is left alone. */
+	void claimLive();
+	void releaseLive();
+	bool claimTaken() const { return claimTakenFlag; }
+
 	/* False when the server does not implement the endpoint yet; the dock
 	 * then falls back to purely local information. */
 	bool endpointAvailable() const { return available; }
@@ -78,12 +88,15 @@ signals:
 	 * bounded, so quitting mid-stream still ends the session. */
 	void endPosted(bool ok);
 	void endFinished(bool ok);
+	/* Another device took this install's show; OBS has been told to stop. */
+	void claimTakenBy(const QString &device);
 
 private:
 	void handleFrame(const DsrApiResult &result);
 	void takeDestState(const DsrDestStatus &state);
 	void updateTimer();
 	void abandonEnd();
+	void handleClaimTaken(const QString &device);
 
 	RelayAuth *auth;
 	QTimer timer;
@@ -99,4 +112,5 @@ private:
 	QVector<DsrDestStatus> destStates;
 	bool endingFlag = false;
 	bool pollInFlight = false;
+	bool claimTakenFlag = false;
 };

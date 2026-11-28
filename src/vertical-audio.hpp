@@ -45,6 +45,10 @@ struct DsrVerticalAudioTrack {
 /* Read from the current profile's output settings. */
 DsrVerticalAudioTrack dsrVerticalAudioTrack();
 
+/* Zero-based mixer the stream output takes: track 1 in simple mode, the
+ * chosen track in advanced. */
+int dsrStreamAudioMixer();
+
 bool dsrSourceHasAudio(obs_source_t *source);
 bool dsrVerticalAudioOn(obs_source_t *source, int mixer);
 void dsrSetVerticalAudioOn(obs_source_t *source, int mixer, bool on);

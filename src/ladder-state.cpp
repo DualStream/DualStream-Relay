@@ -38,6 +38,9 @@ namespace {
 std::mutex stateMutex;
 bool wantedFlag = false;
 bool plansAllowedFlag = false;
+enum dsr_twitch_desktop twitchDesktopState = DSR_TWITCH_DESKTOP_NONE;
+bool desktopLadderActive = false;
+int uplinkKbps = 0;
 QByteArray apiBase;
 QByteArray bearer;
 size_t activeRenditions = 0;
@@ -98,8 +101,38 @@ bool dsr_ladder_wanted(void)
 		const std::lock_guard<std::mutex> lock(stateMutex);
 		if (wantedFlag)
 			return true;
+		/* Twitch alone on the desktop canvas is served its own ladder and
+		 * needs no plan, so that layout needs the output on its own
+		 * account. Sharing the canvas needs the plan, which answers
+		 * below. */
+		if (twitchDesktopState == DSR_TWITCH_DESKTOP_ALONE)
+			return true;
 	}
 	return dsr_ladder_plans_wanted();
+}
+
+void dsr_ladder_set_twitch_desktop(enum dsr_twitch_desktop state)
+{
+	const std::lock_guard<std::mutex> lock(stateMutex);
+	twitchDesktopState = state;
+}
+
+enum dsr_twitch_desktop dsr_ladder_twitch_desktop(void)
+{
+	const std::lock_guard<std::mutex> lock(stateMutex);
+	return twitchDesktopState;
+}
+
+void dsr_ladder_set_uplink_kbps(int kbps)
+{
+	const std::lock_guard<std::mutex> lock(stateMutex);
+	uplinkKbps = kbps > 0 ? kbps : 0;
+}
+
+int dsr_ladder_uplink_kbps(void)
+{
+	const std::lock_guard<std::mutex> lock(stateMutex);
+	return uplinkKbps;
 }
 
 void dsr_ladder_set_plans_allowed(bool allowed)
@@ -135,6 +168,7 @@ uint64_t dsr_ladder_begin_session(void)
 	activeRenditions = 0;
 	activeTallest = 0;
 	activeShortest = 0;
+	desktopLadderActive = false;
 	sessionNote.clear();
 	return ++sessionCounter;
 }
@@ -182,6 +216,11 @@ void dsr_ladder_report_fallback(const char *reason)
 	dsrLadderSetNote(QString::fromUtf8(obs_module_text("Ladder.Fallback")).arg(why));
 }
 
+void dsr_ladder_report_no_parameter_sets(void)
+{
+	dsrLadderSetNote(QString::fromUtf8(obs_module_text("Ladder.NoParameterSets")));
+}
+
 void dsr_ladder_report_active(size_t renditions, const struct dsr_ladder_spec *spec)
 {
 	const std::lock_guard<std::mutex> lock(stateMutex);
@@ -219,6 +258,18 @@ size_t dsr_ladder_active_renditions(void)
 {
 	const std::lock_guard<std::mutex> lock(stateMutex);
 	return activeRenditions;
+}
+
+void dsrLadderSetDesktopLadderActive(bool active)
+{
+	const std::lock_guard<std::mutex> lock(stateMutex);
+	desktopLadderActive = active;
+}
+
+bool dsr_ladder_desktop_ladder_active(void)
+{
+	const std::lock_guard<std::mutex> lock(stateMutex);
+	return desktopLadderActive;
 }
 
 void dsrLadderSetPreparedPending(bool pending)

@@ -2,7 +2,7 @@
 
 ![DualStream Relay for OBS](docs/images/DualStreamOBSPlugin.jpg)
 
-Go live on Twitch, YouTube, Kick and more at the same time, without your
+Go live on Twitch, YouTube, Kick, X and more at the same time, without your
 computer having to upload a separate stream to each one.
 
 > This is a third-party plugin from Dual Stream Studio Inc. It is not part of
@@ -88,6 +88,21 @@ platform refuses the stream, the panel shows you the reason in plain words.
 **One upload, every platform.** Adding a fourth or fifth platform does not
 cost you any extra upload speed.
 
+**Fits your upload, and leaves the rest of your internet alone.** When you
+press Start Streaming, the plugin spends about seven seconds measuring what
+your connection can carry, then starts your stream a little under that.
+While you are live it keeps watching: as soon as your router starts to back
+up, it turns the bitrate down, and once the line is clear it climbs back. On
+a slow connection you get a stream that holds steady instead of one that
+breaks up, and everyone else in the house can keep watching, browsing and
+gaming while you stream.
+
+The bitrate you set in OBS is the most it will ever send, so set it to the
+highest you would want on a good day. Streams through DualStream always use
+constant bitrate (CBR), because that is what lets the rate move while you
+are live. Your desktop and mobile streams leave on the same connection, so
+they share what it can carry.
+
 **Stays live when your internet drops.** Your platforms keep showing your
 standby screen instead of ending the stream, and the panel counts down how
 long you have to reconnect. Choose what that screen shows in the plugin's
@@ -107,6 +122,12 @@ tall counterpart of every scene. It shares the same cameras and sources as
 your desktop scenes, but you arrange them separately, and you choose which
 ones show up and which are heard. It is sent alongside your desktop stream,
 not instead of it.
+
+**Works with Aitum Vertical and Aitum Stream Suite.** If you already lay out
+your vertical scenes in one of Aitum's plugins, DualStream sends that canvas
+as your mobile stream instead of making one of its own. Keep arranging it in
+Aitum the way you do now. The Mobile panel tells you which canvas it is
+using.
 
 **Twitch on desktop and mobile at once.** With Mobile on, set your Twitch
 destination to dual format and Twitch gets your desktop stream and your
@@ -189,6 +210,10 @@ respective owners. They are included only to show which platform each row in
 the panel sends to, following each platform's own brand guidelines. They are
 not covered by this project's license, and including them does not imply any
 endorsement, sponsorship or affiliation.
+
+Aitum, Aitum Vertical and Aitum Stream Suite are the names of Aitum's
+products. They are mentioned only to say that this plugin works alongside
+them, which implies no endorsement, sponsorship or affiliation.
 
 ## License
 

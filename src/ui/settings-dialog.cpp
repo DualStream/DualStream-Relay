@@ -92,6 +92,8 @@ SettingsDialog::SettingsDialog(RelayAuth *auth, RelayStatus *status, QWidget *pa
 	root->setSpacing(10);
 
 	buildAccountCard(root);
+	if (auth->signedIn())
+		buildAccountsCard(root);
 	buildStreamingCard(root);
 	buildProtectionCard(root);
 	buildSlateCard(root);
@@ -224,7 +226,10 @@ void SettingsDialog::buildVerticalCard(QVBoxLayout *root)
 {
 	QVBoxLayout *body = addCard(root, "Settings.Vertical");
 	body->addWidget(buildVerticalToggle());
-	body->addWidget(dsrMakeNote(dsrText("Settings.VerticalNote")));
+	VerticalCanvas *vertical = VerticalCanvas::instance();
+	body->addWidget(dsrMakeNote(vertical->deferring()
+					    ? dsrText("Settings.VerticalAitum").arg(vertical->aitumCanvasName())
+					    : dsrText("Settings.VerticalNote")));
 }
 
 void SettingsDialog::buildDiagnosticsCard(QVBoxLayout *root)
@@ -255,7 +260,9 @@ QCheckBox *SettingsDialog::buildVerticalToggle()
 	QCheckBox *check = new QCheckBox(dsrText("Settings.VerticalToggle"));
 	VerticalCanvas *vertical = VerticalCanvas::instance();
 	check->setChecked(vertical->enabled());
-	check->setEnabled(vertical->ready());
+	/* Beside Aitum's canvas ours can still be switched off if an earlier
+	 * one is left over, never on. */
+	check->setEnabled(vertical->ready() && (!vertical->deferring() || vertical->enabled()));
 
 	connect(check, &QCheckBox::toggled, this, [check](bool on) {
 		if (dsrSetVerticalEnabled(check->window(), on))

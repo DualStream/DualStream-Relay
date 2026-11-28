@@ -42,26 +42,27 @@ struct dsr_ladder_encoders {
 	obs_encoder_group_t *group = nullptr;
 	obs_encoder_t *encoders[DSR_LADDER_MAX_RENDITIONS] = {};
 	size_t count = 0;
+	/* The mobile canvas the portrait rungs read, held so its mix outlives
+	 * them even when the canvas is Aitum's. */
+	obs_canvas_t *portrait = nullptr;
 };
 
 namespace {
 
 /* The mix a canvas index names. Canvas 0 is OBS's program; canvas 1 is the
- * portrait canvas this plugin keeps. */
-video_t *canvasVideo(int canvasIndex, obs_video_info &info)
+ * mobile canvas, Aitum's or ours. */
+video_t *canvasVideo(int canvasIndex, obs_video_info &info, dsr_ladder_encoders *set)
 {
 	if (canvasIndex == 0)
 		return obs_get_video_info(&info) ? obs_get_video() : nullptr;
 
-	VerticalCanvas *vertical = VerticalCanvas::instance();
-	if (!vertical)
+	if (!set->portrait) {
+		VerticalCanvas *vertical = VerticalCanvas::instance();
+		set->portrait = vertical ? vertical->mobileCanvasRef() : nullptr;
+	}
+	if (!set->portrait)
 		return nullptr;
-	obs_canvas_t *canvas = vertical->canvasRef();
-	if (!canvas)
-		return nullptr;
-	video_t *video = obs_canvas_get_video_info(canvas, &info) ? obs_canvas_get_video(canvas) : nullptr;
-	obs_canvas_release(canvas);
-	return video;
+	return obs_canvas_get_video_info(set->portrait, &info) ? obs_canvas_get_video(set->portrait) : nullptr;
 }
 
 /* The encoder type OBS's own stream encoder uses, when it is an H.264 one,
@@ -91,6 +92,8 @@ void release(dsr_ladder_encoders *set)
 		obs_encoder_release(set->encoders[i]);
 	if (set->group)
 		obs_encoder_group_destroy(set->group);
+	if (set->portrait)
+		obs_canvas_release(set->portrait);
 	delete set;
 }
 
@@ -115,7 +118,7 @@ struct dsr_ladder_encoders *dsr_ladder_attach(obs_output_t *output, const struct
 		}
 
 		obs_video_info info;
-		video_t *video = canvasVideo(rendition.canvas_index, info);
+		video_t *video = canvasVideo(rendition.canvas_index, info, set);
 		if (!video) {
 			setError(error, error_len, QString::fromUtf8(obs_module_text("Ladder.CanvasMissing")));
 			release(set);

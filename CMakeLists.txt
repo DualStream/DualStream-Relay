@@ -42,8 +42,15 @@ if(ENABLE_LADDER_OUTPUT)
     ${CMAKE_PROJECT_NAME}
     PRIVATE
       src/ladder-output.c
+      src/ladder-output-uplink.c
       src/ladder-output-writer.c
       src/ladder-srt.c
+      src/uplink-check.c
+      src/uplink-law.c
+      src/uplink-probe.c
+      src/uplink-rules.c
+      src/uplink-session.c
+      src/uplink-socket.c
       src/ladder-ts.c
       src/ladder-ts-tables.c
       src/ladder-encoders.cpp
@@ -76,6 +83,10 @@ target_sources(
     src/relay-route.c
     src/relay-service.c
     src/relay-stream-watch.c
+    src/aitum-bridge.cpp
+    src/aitum-bridge-rows.cpp
+    src/aitum-bridge-sync.cpp
+    src/aitum-canvas.cpp
     src/encoder-choice.cpp
     src/ladder-state.cpp
     src/ladder-plan.cpp
@@ -91,6 +102,7 @@ target_sources(
     src/relay-slate.cpp
     src/relay-status.cpp
     src/vertical-canvas.cpp
+    src/vertical-canvas-aitum.cpp
     src/vertical-layout.cpp
     src/vertical-scenes.cpp
     src/vertical-output.cpp
@@ -122,6 +134,7 @@ target_sources(
     src/ui/destination-dialog-add.cpp
     src/ui/settings-dialog.cpp
     src/ui/settings-slate.cpp
+    src/ui/settings-accounts.cpp
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})

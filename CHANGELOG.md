@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.3.7
+
+### Upload
+
+- The plugin now fits your stream to your upload. Pressing Start Streaming
+  spends about seven seconds measuring what your connection can carry, and
+  the stream starts a little under that. While you are live it turns the
+  bitrate down as soon as your router starts to back up and climbs back once
+  the line is clear, so a slow connection gets a stream that holds instead
+  of one that breaks up, and everyone else on it keeps their internet. The
+  bitrate set in OBS is the most it will ever send.
+- Streams through DualStream now always use constant bitrate (CBR), which is
+  what lets the rate move while you are live. A Target Quality setting keeps
+  its maximum bitrate as the rate.
+- Your desktop and mobile streams now go out on this plugin's own connection
+  and share one budget for your upload. Before, OBS sent them, and over SRT
+  it resent anything lost at full speed, so on a thin upload the stream
+  could swamp the line, cut out on your platforms, and stall every other
+  connection in the house.
+- A Twitch ladder is now sized to what your connection carries rather than
+  to the bitrate set in OBS.
+
+### Twitch
+
+- A Twitch destination on your Desktop canvas alone now gets a ladder of
+  qualities, so viewers can pick a lower one instead of seeing only Source.
+  The ladder is held to the bitrate set in OBS, or to what your connection
+  carries if that is less, and the dock says how many qualities Twitch is
+  getting.
+- When every quality Twitch asks for would come out smaller than your
+  canvas, Twitch now gets your stream as one picture at full size instead,
+  and the dock says why.
+- Settings has a Twitch accounts card: it shows which Twitch account you are
+  streaming to and switches to another saved one in a click. Your relay
+  destinations follow the switch.
+- Twitch added with a stream key is turned away, because Twitch streams go
+  through your connected Twitch account. The plugin now says so in plain
+  words and tells you where to add it instead.
+
+### Destinations
+
+- X is supported as a destination, with its own logo, and its errors are
+  explained in plain words. X takes the desktop picture only.
+- More of the reasons a platform can turn a stream away are now explained in
+  plain words.
+- Adding TikTok now tells you where its server and stream key live, and that
+  TikTok gives you new ones every time you go live.
+
+### Aitum
+
+- Works with Aitum Vertical and Aitum Stream Suite. When either one is
+  installed, your mobile stream is the vertical canvas you already lay out
+  there, and the Mobile panel says so.
+
+### Fixed
+
+- Signing in to a different DualStream account could keep sending your
+  stream to the previous account for up to half an hour, while OBS showed a
+  healthy stream. The stream is now refused until the right stream key is in
+  place, and if OBS is ever streaming without anything arriving on your
+  account, the dock says so.
+- When a Twitch ladder could not be had and the stream went out as one
+  picture, an NVIDIA, AMD or Intel encoder could send it without the headers
+  the relay needs, so your platforms showed the standby screen for the whole
+  stream. The headers are now read from the encoder as soon as it has them.
+- If the same account goes live from another device, OBS now stops
+  streaming here and tells you which device took the show over.
+
 ## 0.3.6
 
 ### Audio

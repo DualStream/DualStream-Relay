@@ -31,6 +31,7 @@ extern bool dsr_frontend_init(void);
 extern void dsr_frontend_shutdown(void);
 
 #ifdef DSR_LADDER_OUTPUT
+#include "uplink-session.h"
 void dsr_ladder_output_register(void);
 #endif
 
@@ -74,5 +75,8 @@ bool obs_module_load(void)
 void obs_module_unload(void)
 {
 	dsr_frontend_shutdown();
+#ifdef DSR_LADDER_OUTPUT
+	dsr_uplink_session_shutdown();
+#endif
 	obs_log(LOG_INFO, "plugin unloaded");
 }

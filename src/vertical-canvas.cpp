@@ -78,6 +78,7 @@ VerticalCanvas *VerticalCanvas::instance()
 VerticalCanvas::VerticalCanvas(QObject *parent) : QObject(parent)
 {
 	singleton = this;
+	connectAitum();
 	/* Connected for the lifetime of the plugin so the transition mirror
 	 * follows every swap of OBS's program channel, including the temporary
 	 * one a per-scene override does. */
@@ -193,6 +194,9 @@ obs_source_t *VerticalCanvas::studioPreviewCounterpart() const
 void VerticalCanvas::setEnabled(bool on)
 {
 	if (on == enabled())
+		return;
+	/* A canvas beside Aitum's would only render what nobody sends. */
+	if (on && deferring())
 		return;
 
 	if (on) {
@@ -406,15 +410,20 @@ void VerticalCanvas::handleFrontendEvent(enum obs_frontend_event event)
 	switch (event) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		frontendReady = true;
+		/* First, so the docks know Aitum has a canvas before anything
+		 * offers to create ours. */
+		rescanAitum();
 		adopt();
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
 		/* The canvas belongs to the collection being closed. Let go of
 		 * everything before the frontend destroys it. */
 		teardown();
+		forgetAitum();
 		emit changed();
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		rescanAitum();
 		adopt();
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
@@ -435,6 +444,11 @@ void VerticalCanvas::handleFrontendEvent(enum obs_frontend_event event)
 		maybeStartOutput();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
+		/* A stream OBS ended by itself, its reconnects run out, raises
+		 * no stopping event first. The relay publish goes with it; a
+		 * direct one runs on its own. */
+		if (!directPublish)
+			stopOutput(false);
 		maybeStartOutput();
 		retryDeferredWork();
 		break;
@@ -470,6 +484,7 @@ void VerticalCanvas::handleFrontendEvent(enum obs_frontend_event event)
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		teardown();
+		forgetAitum();
 		break;
 	default:
 		break;

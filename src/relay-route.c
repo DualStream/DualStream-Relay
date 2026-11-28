@@ -171,6 +171,7 @@ bool dsr_srt_prepare(const char *relay_url, char **server_out, char **stream_id_
 	struct dstr server = {0};
 	struct dstr stream_id = {0};
 	long latency_ms = 0;
+	bool has_maxbw = false;
 	dstr_ncat(&server, relay_url, (size_t)(query - relay_url));
 
 	bool first = true;
@@ -188,6 +189,8 @@ bool dsr_srt_prepare(const char *relay_url, char **server_out, char **stream_id_
 		 * Everything else the relay minted is kept verbatim, in order. */
 		const bool is_streamid = name_len == 8 && astrcmpi_n(segment, "streamid", 8) == 0;
 		const bool is_latency = name_len == 7 && astrcmpi_n(segment, "latency", 7) == 0;
+		if (name_len == 5 && astrcmpi_n(segment, "maxbw", 5) == 0)
+			has_maxbw = true;
 
 		if (is_streamid && equals) {
 			append_decoded(&stream_id, equals + 1, len - name_len - 1);
@@ -226,6 +229,15 @@ bool dsr_srt_prepare(const char *relay_url, char **server_out, char **stream_id_
 	 * long the relay waits for a retransmission. */
 	const long window = latency_ms > 0 ? latency_ms : DSR_SRT_LATENCY_MS;
 	dstr_catf(&server, "%slatency=%ld&peerlatency=%ld", first ? "?" : "&", window * 1000, window * 1000);
+
+	/* Left alone, libsrt allows itself 1 Gbps, so every keyframe and every
+	 * retransmission leaves at line rate into the home router. On an upload
+	 * that is already close to full, the retransmissions cause more loss,
+	 * which causes more retransmissions, until the link carries mostly
+	 * repeats and the relay gets a broken picture. maxbw=0 paces the sender
+	 * at its measured input rate plus libsrt's 25% overhead allowance. */
+	if (!has_maxbw)
+		dstr_cat(&server, "&maxbw=0");
 
 	*server_out = server.array;
 	*stream_id_out = stream_id.array;

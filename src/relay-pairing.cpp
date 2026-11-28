@@ -24,6 +24,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "relay-auth.hpp"
 
 #include "relay-auth-internal.hpp"
+#include "aitum-canvas.hpp"
 
 #include <QDesktopServices>
 #include <QJsonObject>
@@ -40,6 +41,10 @@ void RelayAuth::startPairing()
 	QJsonObject body;
 	body.insert(QStringLiteral("client"), QStringLiteral("obs-dualstream-relay"));
 	body.insert(QStringLiteral("client_version"), QLatin1String(PLUGIN_VERSION));
+	/* The partner plugin this install runs beside, so a signup that came
+	 * through it is credited to that partner. */
+	if (dsrAitumInstalled())
+		body.insert(QStringLiteral("integration"), QStringLiteral("aitum"));
 
 	post(QStringLiteral("/api/auth/device/start"), body, [this](const DsrApiResult &result) {
 		if (!result.ok()) {

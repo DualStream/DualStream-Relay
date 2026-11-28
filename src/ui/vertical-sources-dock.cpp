@@ -250,7 +250,9 @@ void VerticalSourcesDock::rebuildRows()
 
 	const char *emptyKey = nullptr;
 	obs_source_t *sceneSource = nullptr;
-	if (!manager->enabled())
+	if (manager->deferring())
+		emptyKey = "Vertical.SourcesAitum";
+	else if (!manager->enabled())
 		emptyKey = "Vertical.SourcesOff";
 	else if (!(sceneSource = manager->editingCounterpart()))
 		emptyKey = "Vertical.NoScene";

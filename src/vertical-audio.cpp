@@ -53,10 +53,20 @@ uint32_t trackMask(config_t *config, const char *section, const char *key)
 
 } // namespace
 
+int dsrStreamAudioMixer()
+{
+	config_t *config = obs_frontend_get_profile_config();
+	const char *mode = config ? config_get_string(config, "Output", "Mode") : nullptr;
+	if (!mode || astrcmpi(mode, "Advanced") != 0)
+		return 0;
+	const uint64_t track = config_get_uint(config, "AdvOut", "TrackIndex");
+	return track >= 1 && track <= MAX_AUDIO_MIXES ? (int)track - 1 : 0;
+}
+
 DsrVerticalAudioTrack dsrVerticalAudioTrack()
 {
 	uint32_t used = 1u;
-	int streamMixer = 0;
+	const int streamMixer = dsrStreamAudioMixer();
 
 	config_t *config = obs_frontend_get_profile_config();
 	if (config) {
@@ -71,10 +81,6 @@ DsrVerticalAudioTrack dsrVerticalAudioTrack()
 			 * leave this canvas sharing a mix nobody can switch
 			 * a source out of. */
 			used |= dsrStreamTrackMask();
-			for (int mixer = 0; mixer < MAX_AUDIO_MIXES; mixer++) {
-				if (stream & (1u << mixer))
-					streamMixer = mixer;
-			}
 			used |= trackMask(config, "AdvOut", "RecTracks");
 			const char *recording = config_get_string(config, "AdvOut", "RecType");
 			if (recording && astrcmpi(recording, "FFmpeg") == 0)

@@ -68,8 +68,27 @@ struct DestErrorWords {
 	bool running;
 };
 const DestErrorWords kDestErrorWords[] = {
-	{"PASSTHROUGH_UNFIT", true},     {"LADDER_NOT_HONOURED", true}, {"INGEST_UNREADABLE", true},
-	{"YT_LATENCY_CAPS_1080P", true}, {"PLAN_NO_RENDITION", false},
+	{"PASSTHROUGH_UNFIT", true},
+	{"LADDER_NOT_HONOURED", true},
+	{"INGEST_UNREADABLE", true},
+	{"YT_LATENCY_CAPS_1080P", true},
+	{"PLAN_NO_RENDITION", false},
+	{"NO_ACCOUNT", false},
+	{"ACCOUNT_INACTIVE", false},
+	{"PLATFORM_MISMATCH", false},
+	{"UNKNOWN_PLATFORM", false},
+	{"X_INVALID", false},
+	{"X_CREDITS_DEPLETED", false},
+	{"X_SCOPES", false},
+	{"X_NOT_ELIGIBLE", false},
+	{"X_SOURCE_BUSY", false},
+	{"X_SOURCE_NOT_ACTIVE", false},
+	{"X_RATE_LIMITED", false},
+	{"X_UPSTREAM", false},
+	{"X_BAD_URL", false},
+	{"X_NO_KEY", false},
+	{"X_NO_SOURCE", false},
+	{"X_LANDSCAPE_ONLY", false},
 };
 } // namespace
 

@@ -42,15 +42,41 @@ struct dsr_srt_link;
 
 struct dsr_srt_link *dsr_srt_link_create(void);
 
+/* A stream is paced by libsrt at its measured input rate plus a quarter. The
+ * upload probe paces itself, and must not be held to the rate it sends at
+ * while it looks for the line's limit. */
+enum dsr_srt_pacing {
+	DSR_SRT_PACED,
+	DSR_SRT_UNPACED,
+};
+
 /* Blocking connect. False with the reason in `error`, or at once when the
  * link was broken meanwhile. */
-bool dsr_srt_connect(struct dsr_srt_link *link, const char *server_url, const char *stream_id, char *error,
-		     size_t error_len);
+bool dsr_srt_connect(struct dsr_srt_link *link, const char *server_url, const char *stream_id,
+		     enum dsr_srt_pacing pacing, char *error, size_t error_len);
 
 /* One message. False means the link is gone; the reason is logged. */
 bool dsr_srt_send(struct dsr_srt_link *link, const uint8_t *data, size_t len);
 
-/* Break the link from any thread. Safe to call more than once. */
+/* The sender's cumulative counters since the link connected. False while it
+ * is not connected. */
+struct dsr_srt_counters {
+	uint64_t sent;
+	uint64_t retransmitted;
+	uint64_t lost;
+	uint64_t dropped;
+	uint64_t acks;
+	double rtt_ms;
+	uint32_t window_ms;
+};
+bool dsr_srt_counters(struct dsr_srt_link *link, struct dsr_srt_counters *out);
+
+/* Close the connection and leave the link free to connect again. */
+void dsr_srt_close(struct dsr_srt_link *link);
+
+/* Break the link from any thread, for good: a connect or send in progress
+ * returns at once, and so does every one after it. Safe to call more than
+ * once. */
 void dsr_srt_abort(struct dsr_srt_link *link);
 
 void dsr_srt_link_destroy(struct dsr_srt_link *link);

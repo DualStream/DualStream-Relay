@@ -27,6 +27,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "ladder.h"
 #include "ladder-srt.h"
 #include "ladder-ts.h"
+#include "uplink-law.h"
 
 /* Shared between the output's lifecycle and its writer thread.
  *
@@ -82,15 +83,67 @@ struct dsr_ladder_output {
 	bool base_set;
 	int64_t offset_90k;
 
+	/* Said once per session: a rendition whose keyframes went out with no
+	 * parameter sets at all, which is a stream the relay cannot read. */
+	bool video_header_reported;
+
 	uint64_t total_bytes;
 	uint64_t connect_started_ns;
 	int connect_time_ms;
 
 	char *server;
 	char *stream_id;
+
+	/* Which stream this output carries: the desktop one OBS starts, or the
+	 * mobile one this plugin starts beside it. Only the desktop one has a
+	 * ladder and reports to the dock. */
+	int leg;
+
+	/* The upload probe's own link while it runs, so a stop can break it.
+	 * Guarded by start_mutex. */
+	struct dsr_srt_link *probe_link;
+	uint64_t measured_session;
+
+	/* The video rate the stream was set up with, which the budget never
+	 * goes above, and the rate last written to its encoder. */
+	uint32_t tier_kbps;
+	bool tier_steerable;
+	uint32_t written_kbps;
+	bool uplink_joined;
+	bool uplink_steers;
+	uint64_t seen_decisions;
+
+	/* The encoder's own rates before the budget first wrote to it, put
+	 * back when the stream ends. OBS only sets them again at a start when
+	 * nothing else has the encoder, so a recording sharing it, or the next
+	 * stream, would otherwise carry the last cut. */
+	bool rates_saved;
+	long long saved_bitrate;
+	long long saved_max_bitrate;
+
+	/* What the budget reads on the writer thread: the stream's media time
+	 * as the latest decode time muxed, and the bytes of the video it
+	 * steers. */
+	bool media_set;
+	int64_t media_90k;
+	uint64_t video_bytes;
+	uint32_t chunks_since_sample;
+	bool sampled;
+	volatile float congestion;
 };
 
 /* Writer side, in ladder-output-writer.c. */
 void *dsr_ladder_write_thread(void *data);
 bool dsr_ladder_sink_chunk(void *ctx, const uint8_t *chunk, size_t len);
 void dsr_ladder_free_queue(struct dsr_ladder_output *o);
+
+/* The upload budget, in ladder-output-uplink.c. Measure runs once per stream
+ * session on the desktop output's start thread, before its ladder is asked
+ * for; join runs on every start, before the encoders are initialised, and
+ * started once capture has begun. The writer samples between packets. */
+void dsr_ladder_uplink_measure(struct dsr_ladder_output *o);
+void dsr_ladder_uplink_join(struct dsr_ladder_output *o);
+void dsr_ladder_uplink_started(struct dsr_ladder_output *o);
+void dsr_ladder_uplink_sample(struct dsr_ladder_output *o);
+void dsr_ladder_uplink_lost(struct dsr_ladder_output *o);
+void dsr_ladder_uplink_leave(struct dsr_ladder_output *o);

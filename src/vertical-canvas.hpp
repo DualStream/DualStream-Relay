@@ -45,6 +45,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
  * it. Straight to an RTMP server it cannot be, because OBS's Start Streaming
  * always carries the main canvas, so that path is driven from this class and
  * the dock offers the only control that can put a portrait program on air. */
+class AitumCanvas;
+
 class VerticalCanvas : public QObject {
 	Q_OBJECT
 
@@ -70,6 +72,10 @@ public:
 	void setPortraitTarget(const QString &server, const QString &key);
 	void setHasPortraitDestinations(bool has);
 	bool hasPortraitDestinations() const { return hasPortraitDests; }
+
+	/* The video rate the relay publish will send once the stream is up, 0
+	 * when it will not run. */
+	int plannedRelayKbps() const;
 
 	/* Also pushed by the relay dock: an enabled Twitch destination on both
 	 * canvases. Dual format is served from the landscape contribution as
@@ -109,6 +115,16 @@ public:
 
 	/* Strong reference for the preview; the caller releases it. */
 	obs_canvas_t *canvasRef() const;
+
+	/* The canvas the mobile program is encoded from: Aitum's when Aitum
+	 * keeps one, ours otherwise. Referenced; the caller releases it. */
+	obs_canvas_t *mobileCanvasRef() const;
+	/* There is a mobile picture to send, from one canvas or the other. */
+	bool mobileAvailable() const { return deferring() || enabled(); }
+	/* Aitum keeps the mobile canvas, so ours is neither created nor used
+	 * for the mobile program. */
+	bool deferring() const;
+	QString aitumCanvasName() const;
 
 	/* Scene source of the portrait counterpart of the current landscape
 	 * scene, referenced; the caller releases it. NULL when there is none.
@@ -158,6 +174,9 @@ private:
 	void adopt();
 	void teardown();
 	void ensureVideo();
+	void connectAitum();
+	void rescanAitum();
+	void forgetAitum();
 	void reconcileScenes();
 	void retryDeferredWork();
 	void replaceCanvas(const char *reason, bool deferWhileInUse);
@@ -210,6 +229,11 @@ private:
 	 * goes through the lock. */
 	mutable QMutex canvasMutex;
 	obs_canvas_t *canvas = nullptr;
+
+	AitumCanvas *aitum = nullptr;
+	/* Held for as long as the mobile output encodes from it. The canvas may
+	 * be Aitum's, and only a reference keeps a canvas's mix alive. */
+	obs_canvas_t *outputCanvas = nullptr;
 
 	/* A layout migration is waiting on the mixes going idle or on a source
 	 * reporting its size. */

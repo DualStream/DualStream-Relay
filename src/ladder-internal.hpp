@@ -33,9 +33,15 @@ void dsrLadderAuth(QByteArray &apiBase, QByteArray &bearer);
  * is on the website waiting to be taken down once the session ends. */
 void dsrLadderSetNote(const QString &note);
 void dsrLadderSetPreparedPending(bool pending);
+void dsrLadderSetDesktopLadderActive(bool active);
 
 /* Ask the relay for a contribution plan for OBS's own canvas and fill the
  * spec from it. Implemented in ladder-plan.cpp. Anything short of a plan
  * worth carrying answers DSR_LADDER_NONE, which publishes one picture as
- * before, so a refusal never costs a go-live. */
-enum dsr_ladder_outcome dsrLadderAskPlan(struct dsr_ladder_spec *out, const volatile bool *abort_flag);
+ * before, so a refusal never costs a go-live. `ebConfigId` names a Twitch
+ * ladder already prepared for the desktop canvas, which the relay folds into
+ * the plan for the Twitch destinations on that canvas; empty asks for no
+ * ladder, and a plan that never arrives takes the named configuration down
+ * with it. */
+enum dsr_ladder_outcome dsrLadderAskPlan(struct dsr_ladder_spec *out, const QByteArray &ebConfigId,
+					 const volatile bool *abort_flag);

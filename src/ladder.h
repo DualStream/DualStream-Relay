@@ -93,8 +93,33 @@ bool dsr_ladder_plans_allowed(void);
  * watching for one. */
 bool dsr_ladder_plans_wanted(void);
 
+/* Whether a Twitch destination takes the desktop canvas and nothing else
+ * this session, and whether anything else takes that canvas too. Twitch
+ * serves such a destination one rendition unless it is given a ladder, and
+ * what that ladder can be depends on what shares the canvas: alone on it,
+ * Twitch's own ladder is the whole layout; sharing it, the renditions have to
+ * come from a plan, because every other destination on that canvas needs one
+ * of its own. Pushed by the dock, the only thing that knows the
+ * destinations. */
+enum dsr_twitch_desktop {
+	DSR_TWITCH_DESKTOP_NONE = 0,
+	DSR_TWITCH_DESKTOP_SHARED,
+	DSR_TWITCH_DESKTOP_ALONE,
+};
+void dsr_ladder_set_twitch_desktop(enum dsr_twitch_desktop state);
+enum dsr_twitch_desktop dsr_ladder_twitch_desktop(void);
+
+/* The video rate this contribution is meant to carry, kbps: the figure the
+ * streamer set in OBS. That one encoder is the whole contribution today, so a
+ * ladder held to the same figure leaves the upload where they put it instead
+ * of asking Twitch for a ladder sized to nobody. Zero where the profile never
+ * set one, which asks for whatever Twitch likes, as before. Pushed by the dock
+ * as a stream starts, because nothing announces a settings change. */
+void dsr_ladder_set_uplink_kbps(int kbps);
+int dsr_ladder_uplink_kbps(void);
+
 /* Whether the next stream needs the multi-rendition output at all, which is
- * either layout. Read by the relay service as OBS sets the stream up. */
+ * any of the layouts. Read by the relay service as OBS sets the stream up. */
 bool dsr_ladder_wanted(void);
 
 /* Every press of Start Streaming opens a session; a reconnect does not. The
@@ -113,9 +138,10 @@ void dsr_ladder_set_auth(const char *api_base, const char *bearer);
 enum dsr_ladder_outcome {
 	/* The spec holds the ladder Twitch dictated, both canvases. */
 	DSR_LADDER_READY,
-	/* The spec holds a desktop-only ladder: Twitch asked for a mobile
-	 * picture this machine cannot encode, so it was asked again without
-	 * the mobile canvas. */
+	/* The spec holds a ladder for the desktop canvas alone: either a
+	 * Twitch destination takes that canvas by itself, or Twitch asked for
+	 * a mobile picture this machine cannot encode and was asked again
+	 * without the mobile canvas. */
 	DSR_LADDER_DESKTOP_ONLY,
 	/* No ladder: OBS's own encoder goes out alone this session. */
 	DSR_LADDER_NONE,
@@ -158,7 +184,16 @@ void dsr_ladder_output_forget_session(obs_output_t *output);
  * fell short is. */
 void dsr_ladder_report_active(size_t renditions, const struct dsr_ladder_spec *spec);
 void dsr_ladder_report_fallback(const char *reason);
+/* The contribution's keyframes carry no parameter sets, so the relay admits
+ * none of its video. Said in the dock because the stream is live and sound
+ * everywhere else it is measured. */
+void dsr_ladder_report_no_parameter_sets(void);
 size_t dsr_ladder_active_renditions(void);
+
+/* Whether what is on air is Twitch's own ladder for the desktop canvas
+ * alone. It reads to a streamer as neither dual format nor a plan: one
+ * platform, several qualities, one canvas. */
+bool dsr_ladder_desktop_ladder_active(void);
 
 /* The tallest and shortest rendition on air, for a dock that would rather
  * name the sizes than count them. False where the session carries one size,

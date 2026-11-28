@@ -64,6 +64,8 @@ private:
 
 	QStackedWidget *stack;
 	QWidget *offPage;
+	QWidget *aitumPage = nullptr;
+	QLabel *aitumBody = nullptr;
 	QWidget *goLiveBar = nullptr;
 	QLabel *livePill = nullptr;
 	QPushButton *goLiveButton = nullptr;

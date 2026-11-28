@@ -52,6 +52,7 @@ bool dsr_ladder_sink_chunk(void *ctx, const uint8_t *chunk, size_t len)
 	if (!dsr_srt_send(o->link, chunk, len))
 		return false;
 	o->total_bytes += len;
+	o->chunks_since_sample++;
 	return true;
 }
 
@@ -60,6 +61,29 @@ static int64_t to_90k(int64_t value, int32_t num, int32_t den)
 	if (den <= 0)
 		return 0;
 	return value * 90000 * num / den;
+}
+
+/* The parameter sets a keyframe needs in front of it, taken from the
+ * encoder at the first packet it delivers.
+ *
+ * NVENC, AMF and QSV lift their header out of that first packet, so they
+ * have none to hand over while the output is still starting, and the OBS
+ * stream encoder is not asked to repeat one in band. A keyframe that
+ * reaches the relay without either is dropped, and with no video admitted
+ * the program stays on the standby screen for the whole stream. Read here,
+ * where a packet in hand is proof the header exists. */
+static void adopt_video_header(struct dsr_ladder_output *o, size_t index)
+{
+	obs_encoder_t *encoder = obs_output_get_video_encoder2(o->output, index);
+	if (!encoder)
+		return;
+	uint8_t *header = NULL;
+	size_t size = 0;
+	if (!obs_encoder_get_extra_data(encoder, &header, &size))
+		return;
+	if (dsr_ts_mux_set_video_header(o->mux, index, header, size))
+		obs_log(LOG_INFO, "video rendition %zu parameter sets read from the encoder (%zu bytes)", index,
+			size);
 }
 
 static bool mux_packet(struct dsr_ladder_output *o, const struct dsr_queued_packet *packet)
@@ -73,9 +97,34 @@ static bool mux_packet(struct dsr_ladder_output *o, const struct dsr_queued_pack
 	const int64_t pts = to_90k(packet->pts, packet->timebase_num, packet->timebase_den) + o->offset_90k;
 	const int64_t dts = to_90k(packet->dts, packet->timebase_num, packet->timebase_den) + o->offset_90k;
 
-	if (packet->video)
+	/* The stream's media time for the upload budget, which only ever moves
+	 * forward, and the video it steers. */
+	if (!o->media_set || dts > o->media_90k) {
+		o->media_90k = dts;
+		o->media_set = true;
+	}
+	if (packet->video && packet->track == 0)
+		o->video_bytes += packet->size;
+
+	if (packet->video) {
+		if (dsr_ts_mux_video_needs_header(o->mux, packet->track))
+			adopt_video_header(o, packet->track);
+		/* A keyframe with no parameter sets anywhere leaves the relay
+		 * nothing to admit, and the stream looks healthy from here
+		 * while no destination receives a picture. The streamer is
+		 * told, because nothing else in the chain can tell them. */
+		if (packet->keyframe && !o->video_header_reported &&
+		    dsr_ts_mux_video_needs_header(o->mux, packet->track)) {
+			o->video_header_reported = true;
+			obs_log(LOG_ERROR,
+				"video rendition %zu has no parameter sets and its keyframes will be dropped by the relay",
+				packet->track);
+			if (o->leg == DSR_UPLINK_DESKTOP)
+				dsr_ladder_report_no_parameter_sets();
+		}
 		return dsr_ts_mux_write_video(o->mux, packet->track, packet->data, packet->size, pts, dts,
 					      packet->keyframe);
+	}
 	return dsr_ts_mux_write_audio(o->mux, packet->track, packet->data, packet->size, pts);
 }
 
@@ -100,15 +149,20 @@ void *dsr_ladder_write_thread(void *data)
 
 		const bool ok = mux_packet(o, &packet);
 		bfree(packet.data);
-		if (ok)
+		if (ok) {
+			/* Read between packets, where the video counted so far and
+			 * the bytes muxed from it agree. */
+			dsr_ladder_uplink_sample(o);
 			continue;
+		}
 
 		/* A send that fails because a stop broke the link is the stop
 		 * doing its job. Any other failure is a lost link, reported as
 		 * a disconnect so OBS retries. Either way this thread only
 		 * leaves; the lifecycle side joins it and frees what it used. */
 		if (!o->stopping) {
-			obs_log(LOG_WARNING, "dual format output lost the relay link");
+			obs_log(LOG_WARNING, "relay output lost the relay link");
+			dsr_ladder_uplink_lost(o);
 			o->active = false;
 			obs_output_signal_stop(o->output, OBS_OUTPUT_DISCONNECTED);
 		}
