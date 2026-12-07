@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.8
+
+### YouTube
+
+- A YouTube destination can now send Desktop and Mobile as one YouTube
+  stream, with Mobile as its vertical stream for viewers on phones. In the
+  destination's Edit window, set Mobile on YouTube to One stream and follow
+  the three steps: create the stream on YouTube, turn on its vertical stream
+  in YouTube Studio with the stream key "DualStream Mobile", then confirm it
+  here. Each step is marked Done as you finish it, and the key has a Copy
+  button. Choosing One stream sets Sends to Desktop and mobile for you.
+  YouTube needs the YouTube Studio step for each stream.
+- Two streams sends Desktop and Mobile as separate YouTube streams, as
+  before. Switching back to it turns the one-stream setup off.
+- If YouTube holds your stream because it isn't getting the vertical
+  stream, the dock shows it in red with the key to pick and a button to
+  open YouTube Studio. The stream starts as soon as YouTube gets it.
+- Before you go live, the dock says when a destination set to one stream
+  isn't set up for the next stream, or its YouTube Studio step isn't
+  confirmed, because starting then sends Mobile as its own YouTube stream.
+  Its button opens the steps. If the one stream cannot be used, the
+  destination's row says Mobile went out on its own.
+- Taking Mobile off a live destination that uses one broadcast now says
+  what really happens: the vertical feed stops and the broadcast keeps
+  going.
+
 ## 0.3.7
 
 ### Upload

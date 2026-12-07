@@ -68,10 +68,15 @@ struct DestErrorWords {
 	bool running;
 };
 const DestErrorWords kDestErrorWords[] = {
+	/* About a stream that is running. */
 	{"PASSTHROUGH_UNFIT", true},
 	{"LADDER_NOT_HONOURED", true},
 	{"INGEST_UNREADABLE", true},
 	{"YT_LATENCY_CAPS_1080P", true},
+	{"YT_DUAL_FALLBACK", true},
+	{"YT_VERTICAL_FEED_MISSING", true},
+	{"YT_VERTICAL_FEED_TIMEOUT", true},
+	/* Why a destination was refused. */
 	{"PLAN_NO_RENDITION", false},
 	{"NO_ACCOUNT", false},
 	{"ACCOUNT_INACTIVE", false},

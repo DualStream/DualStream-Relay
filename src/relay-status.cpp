@@ -122,7 +122,13 @@ const DsrDestStatus *RelayStatus::destination(const QString &id) const
 	for (const DsrDestStatus &state : destStates) {
 		if (state.destinationId != id)
 			continue;
-		if (!best || dsrDestStateRank(state.state) > dsrDestStateRank(best->state))
+		/* Between two legs saying as much, the one with something to
+		 * report wins, so a note the relay names on one leg is not lost
+		 * to the order the rows arrived in. */
+		const int rank = dsrDestStateRank(state.state);
+		const int bestRank = best ? dsrDestStateRank(best->state) : -1;
+		if (!best || rank > bestRank ||
+		    (rank == bestRank && best->lastError.isEmpty() && !state.lastError.isEmpty()))
 			best = &state;
 	}
 	return best;

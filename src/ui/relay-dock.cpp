@@ -20,6 +20,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "relay-dock.hpp"
 
+#include <QDesktopServices>
 #include <QDockWidget>
 #include <QLabel>
 #include <QPushButton>
@@ -27,6 +28,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <obs-module.h>
@@ -214,27 +216,51 @@ void RelayDock::refreshUi()
 				setBanner(dsrText("Warning.KeyWrong"), "error", dsrText("Button.Update"),
 					  [this]() { routeToRelay(); });
 			} else {
-				/* Nothing is wrong, so what remains worth
-				 * saying, one thing at a time: a dual format
-				 * ladder on air, a connected account the
-				 * plugin has to keep working around, the
-				 * mobile side of the stream, or where the
-				 * video settings and the relay's limits
-				 * disagree. Silent when none applies, which
-				 * is the common case. */
+				/* Nothing is wrong on this side, so what
+				 * remains worth saying, one thing at a time:
+				 * YouTube holding the stream for its vertical
+				 * stream, a dual format ladder on air, a
+				 * YouTube stream not set up, a connected
+				 * account the plugin has to keep working
+				 * around, the mobile side of the stream, or
+				 * where the video settings and the relay's
+				 * limits disagree. Silent when none applies,
+				 * which is the common case. */
 				const QString ladder = state == State::Live ? ladderNote() : QString();
 				const QString shortfall = state == State::Live ? ladderShortfallNote() : QString();
 				const QString restart = restartNote();
 				const QString note = connectedAccountNote();
+				QString verticalText;
+				QString studioUrl;
+				QString youtubeText;
+				QString youtubeAction;
+				QString youtubeId;
 				QString mobileText;
 				QString mobileAction;
 				std::function<void()> mobileFn;
-				if (!shortfall.isEmpty())
+				if (state == State::Live && youtubeVerticalNote(verticalText, studioUrl)) {
+					std::function<void()> openStudio;
+					if (!studioUrl.isEmpty())
+						openStudio = [studioUrl]() {
+							QDesktopServices::openUrl(QUrl(studioUrl));
+						};
+					setBanner(verticalText, "error",
+						  studioUrl.isEmpty() ? QString() : dsrText("YouTubeDual.OpenStudio"),
+						  openStudio);
+				} else if (!shortfall.isEmpty())
 					setBanner(shortfall, "warn", QString(), nullptr);
 				else if (!ladder.isEmpty())
 					setBanner(ladder, "info", QString(), nullptr);
 				else if (!restart.isEmpty())
 					setBanner(restart, "warn", QString(), nullptr);
+				else if (state == State::Ready &&
+					 youtubeDualNote(youtubeText, youtubeAction, youtubeId))
+					setBanner(youtubeText, "warn", youtubeAction, [this, youtubeId]() {
+						/* The banner is rebuilt while the dialog
+						 * is open, which frees this closure. */
+						const QString id = youtubeId;
+						openEditDialog(id);
+					});
 				else if (!note.isEmpty())
 					setBanner(note, "warn", QString(), nullptr);
 				else if (state == State::Ready && mobileNote(mobileText, mobileAction, mobileFn))

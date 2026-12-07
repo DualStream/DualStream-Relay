@@ -28,11 +28,13 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 class QCheckBox;
 class QComboBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
 class QVBoxLayout;
+class YouTubeDualSection;
 
 /* Add or edit one relay destination. Connected accounts come first because
  * one click there beats pasting a stream key. Twitch and Kick lock the
@@ -59,6 +61,11 @@ private:
 
 	void buildEditUi();
 	void submitEdit();
+	/* Implemented in destination-dialog-youtube.cpp. */
+	void buildYouTubeUi(QVBoxLayout *layout);
+	void updateYouTubeMode();
+	void chooseYouTubeMode();
+	void fitToContent();
 	bool confirmCanvasChangeWhileLive(const QString &canvas);
 	void showError(const QString &errorKey);
 
@@ -103,4 +110,15 @@ private:
 	QLineEdit *ytPortraitTitle = nullptr;
 	QPlainTextEdit *ytDescription = nullptr;
 	QComboBox *ytPrivacy = nullptr;
+	QLabel *ytScheduled = nullptr;
+	QFormLayout *ytForm = nullptr;
+	/* One stream or two, offered on an account-connected destination
+	 * while Sends is desktop and mobile. */
+	QWidget *ytModeBox = nullptr;
+	QComboBox *ytMode = nullptr;
+	QLabel *ytModeNote = nullptr;
+	YouTubeDualSection *ytDual = nullptr;
+	/* One YouTube broadcast carries both canvases, so Mobile is its
+	 * vertical feed rather than a broadcast of its own. */
+	bool ytDualOn = false;
 };

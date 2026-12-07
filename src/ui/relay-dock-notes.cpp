@@ -36,6 +36,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "dsr-ui-common.hpp"
 #include "vertical-common.hpp"
 #include "vertical-dock.hpp"
+#include "youtube-dual.hpp"
 
 /* The one preflight fact worth a banner: the video settings ask for something
  * the relay will not deliver. Everything the old card said about which
@@ -130,6 +131,70 @@ bool RelayDock::mobileNote(QString &text, QString &actionText, std::function<voi
 
 	if (!wantsMobile) {
 		text = dsrText("Mobile.NoDestination");
+		return true;
+	}
+	return false;
+}
+
+/* Until the creator confirms the YouTube Studio step, the relay sends Mobile
+ * as its own broadcast, and the same goes for a stream not set up at all
+ * where one stream was chosen: the relay clears each setup when its stream
+ * ends. Only worth saying where Mobile goes out at all. */
+bool RelayDock::youtubeDualNote(QString &text, QString &actionText, QString &destinationId) const
+{
+	VerticalCanvas *vertical = VerticalCanvas::instance();
+	if (!vertical || !vertical->mobileAvailable())
+		return false;
+	for (const DsrDestination &dest : destinations->list()) {
+		if (!dest.enabled || dest.type != QLatin1String("oauth") || dest.platform != QLatin1String("youtube") ||
+		    dest.canvas != QLatin1String("both"))
+			continue;
+		const char *textKey = nullptr;
+		const char *actionKey = nullptr;
+		if (dsrYouTubeDualPrepared(dest)) {
+			textKey = "YouTubeDual.DockUnfinished";
+			actionKey = "YouTubeDual.DockFinish";
+		} else if (!dsrYouTubeDualOn(dest) && dsrYouTubeOneStreamChosen(dest.id)) {
+			textKey = "YouTubeDual.DockNotSetUp";
+			actionKey = "YouTubeDual.DockSetUp";
+		} else {
+			continue;
+		}
+		text = QString(dsrText(textKey)).arg(dest.label);
+		actionText = dsrText(actionKey);
+		destinationId = dest.id;
+		return true;
+	}
+	return false;
+}
+
+/* The relay names this on the Desktop leg of the destination, and clears it
+ * once YouTube starts the stream or the session ends. */
+bool RelayDock::youtubeVerticalNote(QString &text, QString &studioUrl) const
+{
+	for (const DsrDestStatus &leg : status->destinations()) {
+		if (leg.state == QLatin1String("ended") || leg.state == QLatin1String("rejected"))
+			continue;
+		const bool missing = leg.lastError == QLatin1String("YT_VERTICAL_FEED_MISSING");
+		if (!missing && leg.lastError != QLatin1String("YT_VERTICAL_FEED_TIMEOUT"))
+			continue;
+
+		QString label = QStringLiteral("YouTube");
+		studioUrl.clear();
+		for (const DsrDestination &dest : destinations->list()) {
+			if (dest.id != leg.destinationId)
+				continue;
+			if (!dest.label.isEmpty())
+				label = dest.label;
+			const QString broadcastId = dest.metadata.value(QStringLiteral("youtube"))
+							    .toObject()
+							    .value(QStringLiteral("scheduled_broadcast_id"))
+							    .toString();
+			if (!broadcastId.isEmpty())
+				studioUrl = dsrYouTubeStudioUrl(broadcastId);
+		}
+		text = QString(dsrText(missing ? "YouTubeDual.DockVerticalMissing" : "YouTubeDual.DockVerticalTimeout"))
+			       .arg(label, dsrYouTubeDualMobileKey());
 		return true;
 	}
 	return false;

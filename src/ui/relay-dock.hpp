@@ -141,6 +141,16 @@ private:
 	 * on with nothing taking it. Fills the banner and returns true when
 	 * there is something to say. */
 	bool mobileNote(QString &text, QString &actionText, std::function<void()> &action);
+	/* An enabled YouTube destination set up for one stream whose YouTube
+	 * Studio step is not confirmed, or one where one stream was chosen
+	 * and the next stream is not set up. Fills the text, the action's
+	 * words and the destination to open, and returns true when there is
+	 * one. */
+	bool youtubeDualNote(QString &text, QString &actionText, QString &destinationId) const;
+	/* Live, YouTube waiting on the vertical stream set in YouTube Studio
+	 * before it starts the stream. Fills the text and the broadcast's
+	 * YouTube Studio page, empty when it is not known. */
+	bool youtubeVerticalNote(QString &text, QString &studioUrl) const;
 	/* Whether the next stream carries a Twitch dual format ladder. */
 	bool ladderWanted() const;
 	/* Whether a Twitch destination takes the desktop canvas on its own,

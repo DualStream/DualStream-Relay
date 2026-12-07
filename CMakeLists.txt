@@ -132,9 +132,12 @@ target_sources(
     src/ui/vertical-audio-toggle.cpp
     src/ui/destination-dialog.cpp
     src/ui/destination-dialog-add.cpp
+    src/ui/destination-dialog-youtube.cpp
     src/ui/settings-dialog.cpp
     src/ui/settings-slate.cpp
     src/ui/settings-accounts.cpp
+    src/ui/youtube-dual.cpp
+    src/ui/youtube-dual-view.cpp
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})

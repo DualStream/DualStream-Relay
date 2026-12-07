@@ -43,6 +43,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "../relay-output.h"
 #include "../relay-secrets.hpp"
 #include "dsr-ui-common.hpp"
+#include "youtube-dual.hpp"
 
 QStringList DestinationDialog::allowedCanvases(const QString &platform)
 {
@@ -239,34 +240,8 @@ void DestinationDialog::buildEditUi()
 	layout->addWidget(canvasNote);
 	layout->addWidget(audioNote);
 
-	if (existing.platform == QLatin1String("youtube")) {
-		layout->addWidget(dsrMakeSeparator());
-		layout->addWidget(dsrMakeSectionHeader("Destinations.YouTubeMeta"));
-		QLabel *scheduled = new QLabel(dsrText("Destinations.YouTubeScheduled"));
-		scheduled->setObjectName(QStringLiteral("mutedText"));
-		scheduled->setWordWrap(true);
-		layout->addWidget(scheduled);
-
-		const QJsonObject meta = existing.metadata.value(QStringLiteral("youtube")).toObject();
-		QFormLayout *ytForm = new QFormLayout;
-		ytLandscapeTitle = new QLineEdit(meta.value(QStringLiteral("landscape_title")).toString());
-		ytForm->addRow(dsrText("Destinations.YouTubeLandscapeTitle"), ytLandscapeTitle);
-		ytPortraitTitle = new QLineEdit(meta.value(QStringLiteral("portrait_title")).toString());
-		ytForm->addRow(dsrText("Destinations.YouTubePortraitTitle"), ytPortraitTitle);
-		ytDescription = new QPlainTextEdit(meta.value(QStringLiteral("description")).toString());
-		ytDescription->setMaximumHeight(72);
-		ytForm->addRow(dsrText("Destinations.YouTubeDescription"), ytDescription);
-		ytPrivacy = new QComboBox;
-		ytPrivacy->addItem(dsrText("Destinations.Privacy.Inherit"), QString());
-		ytPrivacy->addItem(dsrText("Destinations.Privacy.Public"), QStringLiteral("public"));
-		ytPrivacy->addItem(dsrText("Destinations.Privacy.Unlisted"), QStringLiteral("unlisted"));
-		ytPrivacy->addItem(dsrText("Destinations.Privacy.Private"), QStringLiteral("private"));
-		const int index = ytPrivacy->findData(meta.value(QStringLiteral("privacy_status")).toString());
-		if (index >= 0)
-			ytPrivacy->setCurrentIndex(index);
-		ytForm->addRow(dsrText("Destinations.YouTubePrivacy"), ytPrivacy);
-		layout->addLayout(ytForm);
-	}
+	if (existing.platform == QLatin1String("youtube"))
+		buildYouTubeUi(layout);
 
 	errorLabel = new QLabel;
 	errorLabel->setWordWrap(true);
@@ -290,6 +265,10 @@ void DestinationDialog::submitEdit()
 	const QString canvas = canvasCombo->currentData().toString();
 	if (canvas != existing.canvas)
 		body.insert(QStringLiteral("canvas"), canvas);
+	/* Kept on this machine, so the dock can say before the next go-live
+	 * that one stream needs setting up again. */
+	if (ytMode && canvas == QLatin1String("both"))
+		dsrSetYouTubeOneStreamChosen(existing.id, ytMode->currentData().toBool());
 	const int audioBus = audioCombo->currentData().toInt();
 	if (audioBus != existing.audioBus)
 		body.insert(QStringLiteral("audio_bus"), audioBus);
@@ -373,7 +352,8 @@ void DestinationDialog::submitEdit()
 /* What a canvas change does to a destination that is live is not obvious and
  * not symmetric: a picture taken away ends its broadcast for this stream,
  * Twitch keeps the shape its session started with until the next go-live, and
- * a picture added needs no warning. */
+ * a picture added needs no warning. Where one YouTube broadcast carries both,
+ * taking Mobile away stops only its vertical feed. */
 bool DestinationDialog::confirmCanvasChangeWhileLive(const QString &canvas)
 {
 	if (!existing.enabled || !obs_frontend_streaming_active() || !dsr_route_is_relay())
@@ -384,7 +364,9 @@ bool DestinationDialog::confirmCanvasChangeWhileLive(const QString &canvas)
 	};
 	const bool dropsDesktop = carries(existing.canvas, "landscape") && !carries(canvas, "landscape");
 	const bool dropsMobile = carries(existing.canvas, "portrait") && !carries(canvas, "portrait");
+	const bool dualYouTube = existing.platform == QLatin1String("youtube") && ytDualOn;
 	const char *key = existing.platform == QLatin1String("twitch") ? "Destinations.CanvasLiveTwitch"
+			  : dropsMobile && dualYouTube                 ? "Destinations.CanvasLiveDualMobile"
 			  : dropsMobile                                ? "Destinations.CanvasLiveEndsMobile"
 			  : dropsDesktop                               ? "Destinations.CanvasLiveEndsDesktop"
 								       : nullptr;
