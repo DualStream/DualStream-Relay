@@ -163,6 +163,11 @@ void dsr_ladder_discard(const volatile bool *abort_flag);
  * none. Cleared when a session begins. */
 size_t dsr_ladder_note(char *buf, size_t len);
 
+/* Which H.264 encoder this session's plain stream went out on in place of
+ * OBS's own, empty when it went out on OBS's own. Cleared when a session
+ * begins. */
+size_t dsr_ladder_encoder_note(char *buf, size_t len);
+
 /* The encoders behind a ladder: one per rendition, on the right canvas, at
  * the right size, all keyframing together. Attached to the output in ladder
  * order. Freed by detach. */
@@ -170,6 +175,32 @@ struct dsr_ladder_encoders;
 struct dsr_ladder_encoders *dsr_ladder_attach(obs_output_t *output, const struct dsr_ladder_spec *spec, char *error,
 					      size_t error_len);
 void dsr_ladder_detach(obs_output_t *output, struct dsr_ladder_encoders *set);
+
+/* A plain stream goes out in H.264 whatever codec OBS's own stream encoder
+ * makes: Twitch's plain ingest decodes H.264 alone, and the relay passes the
+ * contribution's codec through. The H.264 encoder is held while it is on the
+ * output, and OBS's own with it, which goes back if the H.264 one will not
+ * start. A session it would not start in stays on OBS's own. */
+struct dsr_plain_h264 {
+	obs_encoder_t *encoder;
+	obs_encoder_t *replaced;
+	bool declined;
+	uint64_t declined_session;
+};
+
+/* Called on every start of the desktop output, with whether the stream is
+ * plain rather than a ladder. OBS puts its own encoder back in slot 0
+ * whenever it sets a stream up, and leaves the swapped one there across its
+ * reconnects. True when slot 0 now holds an encoder it did not hold before.
+ * Where no H.264 encoder can be made, OBS's stays and the session note says
+ * what that costs. */
+bool dsr_plain_h264_keep(obs_output_t *output, struct dsr_plain_h264 *plain, bool wanted);
+
+/* The output's encoders would not start with the H.264 encoder in slot 0:
+ * OBS's own goes back there for the rest of the session. False when there
+ * was nothing to give back. */
+bool dsr_plain_h264_give_back(obs_output_t *output, struct dsr_plain_h264 *plain);
+void dsr_plain_h264_release(struct dsr_plain_h264 *plain);
 
 /* Let go of the encoders a finished session left on the stream output.
  * They point at the mobile canvas's video mix, so the canvas calls this
@@ -186,8 +217,9 @@ void dsr_ladder_report_active(size_t renditions, const struct dsr_ladder_spec *s
 void dsr_ladder_report_fallback(const char *reason);
 /* The contribution's keyframes carry no parameter sets, so the relay admits
  * none of its video. Said in the dock because the stream is live and sound
- * everywhere else it is measured. */
+ * everywhere else it is measured. Holds until the next session begins. */
 void dsr_ladder_report_no_parameter_sets(void);
+bool dsr_ladder_parameter_sets_missing(void);
 size_t dsr_ladder_active_renditions(void);
 
 /* Whether what is on air is Twitch's own ladder for the desktop canvas

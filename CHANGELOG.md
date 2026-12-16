@@ -1,5 +1,68 @@
 # Changelog
 
+## 0.3.9
+
+### Encoders
+
+- If your stream encoder in OBS is set to HEVC or AV1, your stream now goes
+  out in H.264, on the same kind of hardware: NVIDIA for NVIDIA, AMD for
+  AMD, Intel for Intel. Twitch and some other platforms take H.264 only.
+  Your OBS settings are not changed, and the dock says which encoder the
+  stream went out on. A canvas set to a 10-bit or HDR color format is
+  converted to 8-bit SDR for it.
+- If no H.264 encoder will start on your computer, the stream goes out on
+  your own encoder instead of not at all, and the dock says which platforms
+  miss out.
+- When Twitch turns a stream away because it is not H.264, the destination
+  now says so in plain words, with what to change.
+
+### Facebook
+
+- Facebook ends every live video after 8 hours. When it does, the dock now
+  says so, with a button that opens Facebook Live Producer. Start a new live
+  there and the relay reconnects by itself. The destination's row says the
+  same, and so does its row in Aitum Stream Suite.
+
+### Upload
+
+- A busy connection at a high bitrate no longer drops your stream into a
+  reconnect. The plugin's connection now has room for everything the relay
+  can still use while the line catches up.
+- The upload measurement no longer overcounts lost packets on a connection
+  with a long round trip to the relay, which could start your stream lower
+  than the line can carry.
+- Resends now get as much of your upload as the stream itself, so a burst
+  of lost packets, a lost keyframe for one, clears before the relay gives up
+  on it.
+- The upload budget now weighs resends over whole keyframe intervals. A
+  burst the connection recovered no longer lowers your bitrate; loss that
+  holds still does, to what the connection actually delivered.
+- After lowering your bitrate, the budget climbs back to the rate that
+  failed in small steps and holds there before going past it. Cable
+  connections that allow short bursts above their real speed no longer get
+  pushed back over it.
+- A full connection is no longer mistaken for other traffic on your
+  network, which used to put back a bitrate the line had just shown it
+  could not carry.
+
+### Fixed
+
+- The warning that your encoder is not sending the headers the relay needs
+  is now shown in red ahead of every other note, and no longer replaces
+  what the dock had to say about a Twitch ladder.
+- A YouTube destination that needs YouTube connected again now says so,
+  instead of reporting a network problem.
+- Choosing One stream or Two streams for a YouTube destination is now kept
+  only once the destination saves, so a save that fails or is cancelled no
+  longer changes what the dock tells you before you go live.
+- Starting a stream no longer stops with a warning that the stream key is
+  not this account's when only the relay's latency figures in the server
+  address had changed.
+- When the relay can't send to a destination, the dock and Aitum Stream
+  Suite now say why in plain words, instead of showing a code such as
+  MISSING_CUSTOM_RTMP. That one now tells you to paste the new server URL
+  and stream key TikTok gives you each time you go live.
+
 ## 0.3.8
 
 ### YouTube

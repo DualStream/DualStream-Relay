@@ -22,10 +22,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
  * acts on a sample.
  *
  * 1. Abandoned packets: the sender gave up data the relay will never get. Cut
- *    to the lower of 70% of the budget and 85% of what was sent, less the
- *    resend share. Drops within one window and one round trip of that cut
- *    are the backlog it already answered. Drops at the floor past that mean
- *    the line carries less than the floor.
+ *    to the lower of 70% of the budget and 85% of what the line delivered
+ *    (the cycle's first sends). Drops within one window and one round trip
+ *    of that cut are the backlog it already answered. Drops at the floor past
+ *    that mean the line carries less than the floor.
  * 2. Recovery headroom: a round trip more than a quarter of the relay's
  *    window above the baseline leaves too little of it for resends. Cut 30%.
  *    Read on every sample, because this one cannot wait a cycle.
@@ -33,17 +33,20 @@ with this program. If not, see <https://www.gnu.org/licenses/>
  *    level, or stands above 150 ms. The line drains wire / (1 + slope); cut to
  *    90% of that, less the resend share.
  * 4. Not our queue (uplink-check.c): a queue cut our own sending followed,
- *    while the queue did not, means the queue belongs to other traffic. The
- *    budget from before the cuts comes back and rules 2 and 3 stand down
- *    until the queue is clean.
- * 5. Resends over 15% of what was sent on two samples in a row: cut to 90% of
- *    what was sent, less that share.
+ *    while the queue stood where it was at the cut, means the queue belongs
+ *    to other traffic. The budget from before the cuts comes back and rules
+ *    2 and 3 stand down until the queue is clean. A queue that costs us any
+ *    resend when the cut is judged is ours.
+ * 5. Resends over 15% of what was sent across two whole keyframe cycles in a
+ *    row: cut to 90% of what the line delivered.
  * 6. First-pass loss never cuts. libsrt counts a sequence again every time
  *    the relay reports it, and recovers it inside the window, so a distant
  *    but healthy line shows several percent of it while delivering
  *    everything.
  * 7. Growth (uplink-check.c), after a whole clean cycle on every stream that
- *    used the budget.
+ *    used the budget. Back toward the budget the last congestion cut came
+ *    from fast, then a first step at a time up to it, and past it only from
+ *    a level held clean for a whole used window.
  * 8. Rails: the budget stays between the streams' floors and tiers.
  *
  * A cut from rules 2, 3 or 5 waits until the previous one has settled. A cut
@@ -55,10 +58,13 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #define STANDING_QUEUE_MS 150.0
 #define RECOVERY_QUEUE_SHARE 0.25
-/* Pacing leaves resends a fifth of the wire, so a share held above this is
- * eating into that room. */
+/* Pacing lets resends take as much of the wire as the stream itself, so this
+ * is no pacing limit. A line that carries less than it is sent loses the
+ * difference on every cycle, while a lost burst it recovered is resent
+ * within one cycle and weighs against everything that cycle sent. */
 #define RETRANSMIT_LIMIT 0.15
-#define RETRANSMIT_SAMPLES 2
+/* Under this a stream counts as clean: over its last keyframe cycle for
+ * growth, in the sample itself for the baseline's watch. */
 #define RETRANSMIT_CLEAN 0.05
 #define ABANDON_BUDGET_SHARE 0.7
 #define ABANDON_SENT_SHARE 0.85
@@ -69,17 +75,24 @@ with this program. If not, see <https://www.gnu.org/licenses/>
  * with the measured audio and framing, and an encoder takes no write for a
  * smaller move. */
 #define FLOOR_NEAR_SHARE 0.05
-#define GROWTH_STEP_FIRST 0.05
 
 static double clampd(double value, double low, double high)
 {
 	return value < low ? low : (value > high ? high : value);
 }
 
+/* The stream's resend share over its last keyframe cycle, or in its last
+ * sample until it has measured a whole cycle. Every rate a cut reads is a
+ * cycle's, and so is the share it takes off them. */
+double dsr_uplink_retransmit_share(const struct dsr_uplink_evidence *e)
+{
+	return isnan(e->cycle_retransmit_share) ? e->retransmit_share : e->cycle_retransmit_share;
+}
+
 bool dsr_uplink_clean(const struct dsr_uplink_evidence *e)
 {
 	return !isnan(e->queue_ms) && e->queue_ms < DSR_UPLINK_CLEAN_QUEUE_MS &&
-	       e->retransmit_share < RETRANSMIT_CLEAN && e->drops == 0;
+	       dsr_uplink_retransmit_share(e) < RETRANSMIT_CLEAN && e->drops == 0;
 }
 
 static bool at_floor(double budget, double floor)
@@ -94,9 +107,12 @@ static bool settled(const struct dsr_uplink_track *t, const struct dsr_uplink_ev
 	return t->since_cut_ms >= DSR_UPLINK_SETTLE_RTTS * e->rtt_ms && t->since_cut_acks >= DSR_UPLINK_SETTLE_ACKS;
 }
 
-/* What every stream sent: over its last keyframe cycle, or in its last sample
- * until it has measured a whole cycle. */
-static double sum_sent_unique(const struct dsr_uplink_law *law)
+/* Payload every stream delivered over its last keyframe cycle, or in its last
+ * sample until it has measured a whole cycle: its first sends. A line that
+ * loses packets carries the resends in their place, so the first sends are
+ * what it delivered of the stream. Taking the resend share off them as well
+ * would count every resend twice. */
+static double delivered(const struct dsr_uplink_law *law)
 {
 	double sum = 0.0;
 	for (int leg = 0; leg < DSR_UPLINK_LEGS; leg++) {
@@ -215,7 +231,7 @@ static bool cut(struct dsr_uplink_law *law, enum dsr_uplink_rule rule, double fr
 		if (abandoned)
 			t->since_abandon_cut_ms = 0.0;
 	}
-	law->growth_step = GROWTH_STEP_FIRST;
+	law->growth_step = DSR_UPLINK_GROWTH_STEP_FIRST;
 	law->edge = from;
 	law->check.set = false;
 	law->queue_run.set = false;
@@ -231,7 +247,6 @@ static void account(struct dsr_uplink_track *t, const struct dsr_uplink_evidence
 	t->since_cut_acks += e->acks;
 	if (!isnan(t->since_abandon_cut_ms))
 		t->since_abandon_cut_ms += e->media_ms;
-	t->high_retransmit_streak = e->retransmit_share > RETRANSMIT_LIMIT ? t->high_retransmit_streak + 1 : 0;
 	if (dsr_uplink_clean(e)) {
 		t->clean_samples++;
 		t->clean_media_ms += e->media_ms;
@@ -258,8 +273,7 @@ static bool abandoned(struct dsr_uplink_law *law, int leg, const struct dsr_upli
 		return false;
 	if (at_floor(budget, floor) && (isnan(t->since_cut_ms) || t->since_cut_ms >= horizon))
 		law->floor_exhausted = true;
-	const double sent = sum_sent_unique(law);
-	const double to = fmin(budget * ABANDON_BUDGET_SHARE, sent * ABANDON_SENT_SHARE * (1.0 - e->retransmit_share));
+	const double to = fmin(budget * ABANDON_BUDGET_SHARE, delivered(law) * ABANDON_SENT_SHARE);
 	return cut(law, DSR_UPLINK_RULE_ABANDONED, budget, to, floor, ceiling, true, out);
 }
 
@@ -291,9 +305,19 @@ static bool queue_growth(struct dsr_uplink_law *law, int leg, const struct dsr_u
 			wire += rate;
 	}
 	const double drained = wire / (1.0 + slope) * (DSR_UPLINK_TS_PAYLOAD_BYTES / DSR_UPLINK_WIRE_PACKET_BYTES);
-	const double to = QUEUE_CAPACITY_SHARE * drained * (1.0 - e->retransmit_share);
+	const double to = QUEUE_CAPACITY_SHARE * drained * (1.0 - dsr_uplink_retransmit_share(e));
 	if (to >= budget)
 		return false;
+
+	/* Rule 4 judges the cut from the queue as it stands now, read from the
+	 * round trip: the reading is the low of the last whole cycle, where a
+	 * rising queue stood a cycle ago. What it rose since that low is the
+	 * least it was rising at, faster than the lows show when it filled at a
+	 * growing rate, on a line whose burst allowance ran out. Read before the
+	 * cut restarts the cycle. */
+	const double queue_now = isnan(e->min_rtt_ms) ? queue : fmax(e->rtt_ms - e->min_rtt_ms, queue);
+	const double since_low = dsr_uplink_track_since_reading_start(own);
+	const double rising_now = since_low > 0.0 ? (queue_now - queue) / since_low : 0.0;
 
 	struct dsr_uplink_queue_run run = law->queue_run;
 	if (!run.set) {
@@ -304,7 +328,7 @@ static bool queue_growth(struct dsr_uplink_law *law, int leg, const struct dsr_u
 	if (!cut(law, DSR_UPLINK_RULE_QUEUE_GROWTH, budget, to, floor, ceiling, false, out))
 		return false;
 	law->queue_run = run;
-	dsr_uplink_arm_check(law, leg, run, (double)out->to_kbps, slope, queue, e->rtt_ms);
+	dsr_uplink_arm_check(law, leg, run, (double)out->to_kbps, fmax(slope, rising_now), queue_now, e->rtt_ms);
 	return true;
 }
 
@@ -351,8 +375,13 @@ bool dsr_uplink_step(struct dsr_uplink_law *law, int leg, const struct dsr_uplin
 		if (!isnan(e->queue_ms) && queue_growth(law, leg, e, e->queue_ms, budget, floor, ceiling, out))
 			return true;
 	}
-	if (t->high_retransmit_streak >= RETRANSMIT_SAMPLES && settled(t, e)) {
-		const double to = RETRANSMIT_SENT_SHARE * sum_sent_unique(law) * (1.0 - e->retransmit_share);
+	/* The share both cycles held: a line sent more than it carries loses
+	 * resends too and resends them again, so the later cycle reads more than
+	 * the line failed to carry. */
+	const double older = t->retransmit_points[0];
+	const double newer = t->retransmit_points[1];
+	if (!isnan(older) && !isnan(newer) && fmin(older, newer) > RETRANSMIT_LIMIT && settled(t, e)) {
+		const double to = RETRANSMIT_SENT_SHARE * delivered(law);
 		if (to < budget)
 			return cut(law, DSR_UPLINK_RULE_RETRANSMISSION, budget, to, floor, ceiling, false, out);
 	}

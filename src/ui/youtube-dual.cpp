@@ -345,11 +345,12 @@ QString YouTubeDualSection::failureText(const DsrApiResult &result)
 {
 	if (!result.transportOk)
 		return dsrText("Error.Network");
-	/* A 401 that outlived the refresh is a finished session; one whose
-	 * refresh never arrived is the network. */
-	if (result.status == 401)
-		return dsrText(result.sessionDead ? "Error.SessionExpired" : "Error.Network");
+	if (result.sessionDead)
+		return dsrText("Error.SessionExpired");
 
+	/* A reason the website names is the answer whatever the status: its
+	 * 401 for a YouTube connection that needs renewing is not the end of
+	 * the DualStream session. */
 	const QString reason = reasonOf(result);
 	const QString message = result.body.value(QStringLiteral("message")).toString().trimmed();
 	if (knownReason(reason)) {
@@ -359,6 +360,10 @@ QString YouTubeDualSection::failureText(const DsrApiResult &result)
 			text += QStringLiteral(" ") + dsrText("YouTubeDual.YouTubeSaid").arg(message);
 		return text;
 	}
+	/* Any other 401 is one the refresh could not get past, which is the
+	 * network; a finished session is caught above. */
+	if (result.status == 401)
+		return dsrText("Error.Network");
 	/* No reason at all on a 404 is the route itself missing, which is the
 	 * website not offering this yet rather than anything the creator did. */
 	if (reason.isEmpty() && result.status == 404)

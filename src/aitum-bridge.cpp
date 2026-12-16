@@ -81,7 +81,7 @@ bool AitumBridge::Snapshot::operator==(const Snapshot &other) const
 {
 	return ready == other.ready && routed == other.routed && reason == other.reason &&
 	       mobileCanvas == other.mobileCanvas && notice == other.notice && scope == other.scope &&
-	       states == other.states && rows == other.rows;
+	       page == other.page && states == other.states && rows == other.rows;
 }
 
 /* A newline cannot be part of an OBS profile name or a Stream Suite output
@@ -110,7 +110,7 @@ AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, Relay
 			proc_handler_add(ph,
 					 "void dualstream_relay_status(out bool ready, out string reason, "
 					 "out string mobile_canvas, out string notice, out bool routed, "
-					 "out string icon)",
+					 "out string icon, out string page)",
 					 onStatus, nullptr);
 			proc_handler_add(ph, "void dualstream_relay_destinations(out ptr destinations)",
 					 onDestinations, nullptr);
@@ -202,6 +202,7 @@ void AitumBridge::onStatus(void *, calldata_t *cd)
 	calldata_set_string(cd, "mobile_canvas", snap.mobileCanvas.toUtf8().constData());
 	calldata_set_string(cd, "notice", snap.notice.toUtf8().constData());
 	calldata_set_bool(cd, "routed", snap.routed);
+	calldata_set_string(cd, "page", snap.page.toUtf8().constData());
 
 	/* Our mark for the row the relay takes over, as a file path so Stream
 	 * Suite never has to carry our artwork. */
@@ -445,7 +446,7 @@ QPair<QString, QString> AitumBridge::stateOf(const QString &id) const
 		if (leg.state == QLatin1String("live"))
 			return state("live");
 		if (leg.state == QLatin1String("rejected") || leg.state == QLatin1String("ended"))
-			return state("error", leg.lastError.isEmpty() ? text("Aitum.Rejected") : leg.lastError);
+			return state("error", refusalText(leg.lastError));
 		break;
 	}
 	return state("connecting");
@@ -460,6 +461,7 @@ void AitumBridge::recompute()
 	next.notice = text("Aitum.Notice");
 	next.scope = currentScope;
 	next.routed = routed;
+	next.page = auth->webUrl(QStringLiteral("/account"));
 	next.rows = buildRows(next.mobileCanvas);
 	for (auto it = outputs.constBegin(); it != outputs.constEnd(); ++it)
 		next.states.insert(it.key(), stateOf(it.key()));

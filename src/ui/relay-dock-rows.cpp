@@ -275,24 +275,16 @@ QWidget *RelayDock::makeRow(const DsrDestination &dest, const DsrDestStatus *liv
 	lineLayout->addWidget(menuButton);
 	outer->addWidget(line);
 
-	/* What the relay has to say under the row: why it refused this
-	 * destination, as the relay wrote it, or, on one that is running, why
-	 * the picture differs from what OBS sends, in plain words and not in
-	 * red, since the stream is up. The relay stamps the running-stream
-	 * codes across every row of a canvas, refused ones included, where
-	 * they say nothing true, so a refusal never shows one. */
+	/* What the relay has to say under the row: why it is not carrying this
+	 * destination, in red, or, on one that is running, why the picture
+	 * differs from what OBS sends, in plain words and not in red, since the
+	 * stream is up. */
 	if (live && !live->lastError.isEmpty()) {
-		const bool refused = live->state == QLatin1String("rejected");
-		const bool running = dsrDestErrorAboutRunning(live->lastError);
-		const QString words = dsrDestErrorText(live->lastError);
-		QString text;
-		if (refused && !running)
-			text = words.isEmpty() ? live->lastError : words;
-		else if (!refused)
-			text = words;
+		const bool dropped = live->state == QLatin1String("rejected") || live->state == QLatin1String("ended");
+		const QString text = dropped ? dsrDestRefusalText(live->lastError) : dsrDestErrorText(live->lastError);
 		if (!text.isEmpty()) {
 			QLabel *note = new QLabel(text);
-			note->setObjectName(refused ? QStringLiteral("destError") : QStringLiteral("destNote"));
+			note->setObjectName(dropped ? QStringLiteral("destError") : QStringLiteral("destNote"));
 			note->setWordWrap(true);
 			note->setTextInteractionFlags(Qt::TextSelectableByMouse);
 			outer->addWidget(note);

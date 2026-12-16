@@ -34,8 +34,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <obs-module.h>
 #include <plugin-support.h>
+#include <util/dstr.h>
 
 #include "encoder-choice.hpp"
+#include "ladder-internal.hpp"
+#include "relay-limits.h"
 #include "vertical-canvas.hpp"
 
 struct dsr_ladder_encoders {
@@ -75,6 +78,93 @@ const char *h264EncoderIdFor(obs_output_t *output)
 	if (codec && strcmp(codec, "h264") == 0)
 		return id;
 	return dsrPickH264EncoderId();
+}
+
+/* The rate OBS's own stream encoder sends, read the way the relay service
+ * reads it at stream start: target quality at its cap, and a quality mode,
+ * which sends no rate of its own, at the rate the relay is tuned for. Never
+ * above what the relay serves its platforms at. */
+long long plainRateKbps(obs_data_t *from, const dsr_canvas_limits &limits)
+{
+	const char *rateControl = obs_data_get_string(from, "rate_control");
+	long long kbps = obs_data_get_int(from, "bitrate");
+	if (astrcmpi(rateControl, "CQVBR") == 0 && obs_data_get_int(from, "max_bitrate") > 0)
+		kbps = obs_data_get_int(from, "max_bitrate");
+	const bool quality = astrcmpi(rateControl, "CQP") == 0 || astrcmpi(rateControl, "CRF") == 0 ||
+			     astrcmpi(rateControl, "ICQ") == 0 || astrcmpi(rateControl, "Lossless") == 0;
+	if (quality || kbps <= 0)
+		kbps = limits.video_kbps;
+	return kbps > limits.cap_kbps ? limits.cap_kbps : kbps;
+}
+
+/* H.264 goes out as 8-bit 4:2:0 SDR. A canvas in any other format, or in
+ * HDR, is converted for this encoder alone on the GPU, which OBS does only
+ * for an encoder that scales there; NVENC refuses to open on such a canvas
+ * otherwise. True when the canvas needed it. */
+bool convertForH264(obs_encoder_t *encoder)
+{
+	const video_output_info *canvas = video_output_get_info(obs_get_video());
+	if (!canvas)
+		return false;
+	const bool hdr = canvas->colorspace == VIDEO_CS_2100_PQ || canvas->colorspace == VIDEO_CS_2100_HLG;
+	if (!hdr && (canvas->format == VIDEO_FORMAT_NV12 || canvas->format == VIDEO_FORMAT_I420))
+		return false;
+	obs_encoder_set_preferred_video_format(encoder, VIDEO_FORMAT_NV12);
+	if (hdr)
+		obs_encoder_set_preferred_color_space(encoder, VIDEO_CS_709);
+	if (!obs_encoder_gpu_scaling_enabled(encoder))
+		obs_encoder_set_gpu_scale_type(encoder, OBS_SCALE_BICUBIC);
+	return true;
+}
+
+/* An H.264 encoder in the place of `source`, OBS's own stream encoder: its
+ * rate, at constant bitrate, and its keyframe cadence where the relay's gate
+ * allows it, with parameter sets on every keyframe; its size, scaling and
+ * frame rate. The rest follows the encoder's defaults, as it does for the
+ * ladder. Null when none could be made. */
+obs_encoder_t *plainH264For(obs_encoder_t *source, const char *encoderId, bool &converted)
+{
+	const dsr_canvas_limits &limits = dsr_limits_get()->landscape;
+	obs_data_t *from = obs_encoder_get_settings(source);
+	const long long kbps = plainRateKbps(from, limits);
+	long long keyint = obs_data_get_int(from, "keyint_sec");
+	obs_data_release(from);
+	if (keyint <= 0 || keyint > limits.keyint_max_sec)
+		keyint = limits.keyint_sec;
+
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, "bitrate", kbps);
+	obs_data_set_int(settings, "max_bitrate", kbps);
+	obs_data_set_int(settings, "keyint_sec", keyint);
+	obs_data_set_string(settings, "rate_control", "CBR");
+	obs_data_set_string(settings, "profile", "high");
+	obs_data_set_bool(settings, "repeat_headers", true);
+	obs_encoder_t *encoder = obs_video_encoder_create(encoderId, "dsr_plain_h264", settings, nullptr);
+	obs_data_release(settings);
+	if (!encoder)
+		return nullptr;
+
+	obs_encoder_set_video(encoder, obs_get_video());
+	if (obs_encoder_scaling_enabled(source))
+		obs_encoder_set_scaled_size(encoder, obs_encoder_get_width(source), obs_encoder_get_height(source));
+	if (obs_encoder_gpu_scaling_enabled(source))
+		obs_encoder_set_gpu_scale_type(encoder, obs_encoder_get_scale_type(source));
+	converted = convertForH264(encoder);
+	const uint32_t divisor = obs_encoder_get_frame_rate_divisor(source);
+	if (divisor > 1)
+		obs_encoder_set_frame_rate_divisor(encoder, divisor);
+	return encoder;
+}
+
+/* Said after whatever the session's note already says, such as why dual
+ * format is off, and once however many times the stream reconnects. */
+void addNote(const QString &text)
+{
+	char existing[2048];
+	const QString note = dsr_ladder_note(existing, sizeof(existing)) ? QString::fromUtf8(existing) : QString();
+	if (note.contains(text))
+		return;
+	dsrLadderSetNote(note.isEmpty() ? text : note + QLatin1Char(' ') + text);
 }
 
 void setError(char *error, size_t errorLen, const QString &text)
@@ -198,4 +288,72 @@ void dsr_ladder_detach(obs_output_t *output, struct dsr_ladder_encoders *set)
 	for (size_t i = 1; i < MAX_OUTPUT_VIDEO_ENCODERS; i++)
 		obs_output_set_video_encoder2(output, nullptr, i);
 	release(set);
+}
+
+bool dsr_plain_h264_keep(obs_output_t *output, struct dsr_plain_h264 *plain, bool wanted)
+{
+	obs_encoder_t *current = obs_output_get_video_encoder2(output, 0);
+	if (!current || current == plain->encoder)
+		return false;
+	/* OBS set a stream up again and put its own encoder back, or a ladder
+	 * took the slot: the encoder swapped in for an earlier stream is on
+	 * the output no longer. */
+	dsr_plain_h264_release(plain);
+	const char *codec = wanted ? obs_encoder_get_codec(current) : nullptr;
+	if (!codec || strcmp(codec, "h264") == 0)
+		return false;
+	if (plain->declined && plain->declined_session == dsr_ladder_current_session())
+		return false;
+
+	const QString from = QString::fromUtf8(codec).toUpper();
+	const char *currentId = obs_encoder_get_id(current);
+	const char *encoderId = dsrPickH264EncoderIdFor(currentId);
+	bool converted = false;
+	obs_encoder_t *encoder = plainH264For(current, encoderId, converted);
+	if (!encoder) {
+		/* OBS's encoder stays: the stream still reaches every platform
+		 * that takes its codec, and the dock says which do not. */
+		obs_log(LOG_WARNING, "plain stream stays on the %s stream encoder: no H.264 encoder could be made (%s)",
+			codec, encoderId);
+		addNote(QString::fromUtf8(obs_module_text("Ladder.PlainH264Failed")).arg(from));
+		return false;
+	}
+	obs_log(LOG_INFO, "plain stream on %s in place of the %s stream encoder (%s)%s", encoderId, codec, currentId,
+		converted ? ", converted to 8-bit SDR" : "");
+	plain->encoder = encoder;
+	plain->replaced = obs_encoder_get_ref(current);
+	obs_output_set_video_encoder2(output, encoder, 0);
+
+	QString note = QString::fromUtf8(obs_module_text("Ladder.PlainH264"))
+			       .arg(from, QString::fromUtf8(obs_encoder_get_display_name(encoderId)));
+	if (converted)
+		note += QLatin1Char(' ') + QString::fromUtf8(obs_module_text("Ladder.PlainH264Converted"));
+	dsrLadderSetEncoderNote(note);
+	return true;
+}
+
+bool dsr_plain_h264_give_back(obs_output_t *output, struct dsr_plain_h264 *plain)
+{
+	if (!plain->encoder || !plain->replaced || obs_output_get_video_encoder2(output, 0) != plain->encoder)
+		return false;
+	const char *codec = obs_encoder_get_codec(plain->replaced);
+	const char *why = obs_encoder_get_last_error(plain->encoder);
+	obs_log(LOG_WARNING, "plain stream back on the %s stream encoder: %s would not start (%s)", codec,
+		obs_encoder_get_id(plain->encoder), why ? why : "no reason given");
+	const QString from = QString::fromUtf8(codec).toUpper();
+	obs_output_set_video_encoder2(output, plain->replaced, 0);
+	dsr_plain_h264_release(plain);
+	plain->declined = true;
+	plain->declined_session = dsr_ladder_current_session();
+	dsrLadderSetEncoderNote(QString());
+	addNote(QString::fromUtf8(obs_module_text("Ladder.PlainH264Failed")).arg(from));
+	return true;
+}
+
+void dsr_plain_h264_release(struct dsr_plain_h264 *plain)
+{
+	obs_encoder_release(plain->encoder);
+	obs_encoder_release(plain->replaced);
+	plain->encoder = nullptr;
+	plain->replaced = nullptr;
 }

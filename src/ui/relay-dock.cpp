@@ -216,29 +216,33 @@ void RelayDock::refreshUi()
 				setBanner(dsrText("Warning.KeyWrong"), "error", dsrText("Button.Update"),
 					  [this]() { routeToRelay(); });
 			} else {
-				/* Nothing is wrong on this side, so what
-				 * remains worth saying, one thing at a time:
-				 * YouTube holding the stream for its vertical
-				 * stream, a dual format ladder on air, a
-				 * YouTube stream not set up, a connected
-				 * account the plugin has to keep working
-				 * around, the mobile side of the stream, or
-				 * where the video settings and the relay's
-				 * limits disagree. Silent when none applies,
-				 * which is the common case. */
+				/* Nothing is wrong on this side, so what remains worth
+				 * saying, one thing at a time: video the relay cannot
+				 * admit, YouTube holding the stream for its vertical
+				 * stream, Facebook turning it away until a new live is
+				 * started there, what this stream is doing without, a
+				 * dual format ladder on air, a YouTube stream not set
+				 * up, a connected account the plugin has to keep
+				 * working around, the mobile side of the stream, where
+				 * the video settings and the relay's limits disagree,
+				 * or the H.264 encoder standing in for OBS's own.
+				 * Silent when none applies, which is the common case. */
 				const QString ladder = state == State::Live ? ladderNote() : QString();
 				const QString shortfall = state == State::Live ? ladderShortfallNote() : QString();
 				const QString restart = restartNote();
 				const QString note = connectedAccountNote();
 				QString verticalText;
 				QString studioUrl;
+				QString facebookText;
 				QString youtubeText;
 				QString youtubeAction;
 				QString youtubeId;
 				QString mobileText;
 				QString mobileAction;
 				std::function<void()> mobileFn;
-				if (state == State::Live && youtubeVerticalNote(verticalText, studioUrl)) {
+				if (state == State::Live && dsr_ladder_parameter_sets_missing()) {
+					setBanner(dsrText("Ladder.NoParameterSets"), "error", QString(), nullptr);
+				} else if (state == State::Live && youtubeVerticalNote(verticalText, studioUrl)) {
 					std::function<void()> openStudio;
 					if (!studioUrl.isEmpty())
 						openStudio = [studioUrl]() {
@@ -247,6 +251,11 @@ void RelayDock::refreshUi()
 					setBanner(verticalText, "error",
 						  studioUrl.isEmpty() ? QString() : dsrText("YouTubeDual.OpenStudio"),
 						  openStudio);
+				} else if (state == State::Live && facebookNote(facebookText)) {
+					setBanner(facebookText, "warn", dsrText("Facebook.OpenProducer"), []() {
+						QDesktopServices::openUrl(
+							QUrl(QStringLiteral("https://www.facebook.com/live/producer")));
+					});
 				} else if (!shortfall.isEmpty())
 					setBanner(shortfall, "warn", QString(), nullptr);
 				else if (!ladder.isEmpty())
@@ -266,9 +275,13 @@ void RelayDock::refreshUi()
 				else if (state == State::Ready && mobileNote(mobileText, mobileAction, mobileFn))
 					setBanner(mobileText, "warn", mobileAction, mobileFn);
 				else {
-					const char *mismatchKind = "warn";
-					const QString mismatch = outputMismatch(mismatchKind);
-					setBanner(mismatch, mismatchKind, QString(), nullptr);
+					const char *kind = "warn";
+					QString text = outputMismatch(kind);
+					if (text.isEmpty() && state == State::Live) {
+						text = plainH264Note();
+						kind = "info";
+					}
+					setBanner(text, kind, QString(), nullptr);
 				}
 			}
 			break;

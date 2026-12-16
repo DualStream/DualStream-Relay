@@ -165,6 +165,7 @@ static void ladder_destroy(void *data)
 	release_transport(o);
 	dsr_ladder_uplink_leave(o);
 	end_session(o);
+	dsr_plain_h264_release(&o->plain);
 
 	pthread_mutex_destroy(&o->queue_mutex);
 	pthread_mutex_destroy(&o->start_mutex);
@@ -195,10 +196,10 @@ static void fail_start(struct dsr_ladder_output *o, int code, const char *error)
  * format prepares its ladder once and keeps it across reconnects, an empty
  * one included: a ladder that could not be had is decided once per session
  * and a reconnect sends the same contribution the session began with. A
- * session started for a plain stream sends OBS's own encoder and nothing
- * else. The previous session's encoders are let go of here, on a start,
- * because that is the one moment the output is certainly inactive and takes
- * the change. */
+ * session started for a plain stream sends one encoder, OBS's own or the
+ * H.264 one put in its place. The previous session's encoders are let go of
+ * here, on a start, because that is the one moment the output is certainly
+ * inactive and takes the change. */
 static bool ensure_ladder(struct dsr_ladder_output *o, char *error, size_t error_len)
 {
 	const uint64_t session = dsr_ladder_current_session();
@@ -295,6 +296,8 @@ static void *start_thread(void *data)
 		fail_start(o, OBS_OUTPUT_ERROR, error);
 		return NULL;
 	}
+	if (o->leg == DSR_UPLINK_DESKTOP && dsr_plain_h264_keep(o->output, &o->plain, o->encoders == NULL))
+		dsr_ladder_uplink_encoder_replaced(o);
 	if (o->abort_start) {
 		fail_start(o, OBS_OUTPUT_ERROR, "stopped before the stream began");
 		return NULL;
@@ -302,7 +305,16 @@ static void *start_thread(void *data)
 	/* Before the encoders start, so they start at the rate the budget
 	 * leaves them. */
 	dsr_ladder_uplink_join(o);
-	if (!obs_output_can_begin_data_capture(o->output, 0) || !obs_output_initialize_encoders(o->output, 0)) {
+	const bool can_begin = obs_output_can_begin_data_capture(o->output, 0);
+	bool ready = can_begin && obs_output_initialize_encoders(o->output, 0);
+	/* An H.264 encoder put in for OBS's own that will not start makes way
+	 * for OBS's own, which carries the session at its own rate. */
+	if (!ready && can_begin && dsr_plain_h264_give_back(o->output, &o->plain)) {
+		dsr_ladder_uplink_encoder_replaced(o);
+		dsr_ladder_uplink_join(o);
+		ready = obs_output_initialize_encoders(o->output, 0);
+	}
+	if (!ready) {
 		fail_start(o, OBS_OUTPUT_ERROR, obs_module_text("Ladder.EncodersNotReady"));
 		return NULL;
 	}

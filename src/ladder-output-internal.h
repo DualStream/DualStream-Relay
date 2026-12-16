@@ -74,6 +74,9 @@ struct dsr_ladder_output {
 	struct dsr_ts_mux *mux;
 
 	struct dsr_ladder_encoders *encoders;
+	/* The H.264 encoder a plain stream goes out on in place of OBS's own,
+	 * when that one makes another codec (dsr_plain_h264_keep). */
+	struct dsr_plain_h264 plain;
 	struct dsr_ladder_spec spec;
 	bool spec_valid;
 	uint64_t session;
@@ -140,8 +143,11 @@ void dsr_ladder_free_queue(struct dsr_ladder_output *o);
 /* The upload budget, in ladder-output-uplink.c. Measure runs once per stream
  * session on the desktop output's start thread, before its ladder is asked
  * for; join runs on every start, before the encoders are initialised, and
- * started once capture has begun. The writer samples between packets. */
+ * started once capture has begun. The writer samples between packets.
+ * Encoder replaced follows a change of encoder in slot 0 that the session's
+ * measure did not see, and comes before the join. */
 void dsr_ladder_uplink_measure(struct dsr_ladder_output *o);
+void dsr_ladder_uplink_encoder_replaced(struct dsr_ladder_output *o);
 void dsr_ladder_uplink_join(struct dsr_ladder_output *o);
 void dsr_ladder_uplink_started(struct dsr_ladder_output *o);
 void dsr_ladder_uplink_sample(struct dsr_ladder_output *o);

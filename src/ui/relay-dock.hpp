@@ -151,6 +151,9 @@ private:
 	 * before it starts the stream. Fills the text and the broadcast's
 	 * YouTube Studio page, empty when it is not known. */
 	bool youtubeVerticalNote(QString &text, QString &studioUrl) const;
+	/* Live, Facebook turning a destination away until a new live is
+	 * started there. Fills the text and returns true when there is one. */
+	bool facebookNote(QString &text) const;
 	/* Whether the next stream carries a Twitch dual format ladder. */
 	bool ladderWanted() const;
 	/* Whether a Twitch destination takes the desktop canvas on its own,
@@ -160,6 +163,7 @@ private:
 	void discardStalePlan();
 	QString ladderNote() const;
 	QString ladderShortfallNote() const;
+	QString plainH264Note() const;
 	QString restartNote() const;
 	/* Hand the account's credentials to the dual format side, which makes
 	 * its own request from the output's thread. */

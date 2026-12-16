@@ -49,16 +49,15 @@ QPair<QString, QString> state(const char *name, const QString &detail = QString(
 	return qMakePair(QString::fromLatin1(name), detail);
 }
 
-/* What the relay said went wrong, in the words the DualStream dock uses. */
-QString describe(const QString &code)
-{
-	if (code.isEmpty())
-		return text("Aitum.Rejected");
-	const QString words = dsrDestErrorText(code);
-	return words.isEmpty() ? code : words;
-}
-
 } // namespace
+
+/* Why the relay is not carrying a destination, in the words the DualStream
+ * dock uses. */
+QString AitumBridge::refusalText(const QString &code)
+{
+	const QString words = dsrDestRefusalText(code);
+	return words.isEmpty() ? text("Aitum.Rejected") : words;
+}
 
 bool AitumBridge::Row::operator==(const Row &other) const
 {
@@ -121,9 +120,12 @@ QPair<QString, QString> AitumBridge::rowState(const DsrDestination &dest) const
 		/* Live with a note is still live: the note is about how, such as a
 		 * picture smaller than the one sent. */
 		if (leg.state == QLatin1String("live"))
-			return state("live", leg.lastError.isEmpty() ? QString() : describe(leg.lastError));
+			return state("live", dsrDestErrorText(leg.lastError));
 		if (leg.state == QLatin1String("rejected") || leg.state == QLatin1String("ended"))
-			return state("error", describe(leg.lastError));
+			return state("error", refusalText(leg.lastError));
+		/* Still retrying, with what the streamer has to do on Facebook. */
+		if (leg.lastError == QLatin1String("FACEBOOK_LIVE_ENDED"))
+			return state("connecting", dsrDestErrorText(leg.lastError));
 		break;
 	}
 	return state("connecting");
