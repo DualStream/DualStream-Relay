@@ -25,7 +25,12 @@ with this program. If not, see <https://www.gnu.org/licenses/>
  * stream's rate and the one after it a fraction. The queue is read once a
  * cycle too, as the lowest round trip the cycle held above the baseline: a
  * keyframe lifts the round trip for part of its cycle and drains before the
- * next one, so only a level the whole cycle stayed above is a queue. */
+ * next one, so only a level the whole cycle stayed above is a queue.
+ *
+ * The resend share is read over whole cycles as well. A lost burst is resent
+ * in a run of samples that one sample reads as most of what it sent; only a
+ * share that holds from one whole cycle to the next is a line carrying less
+ * than it is sent. */
 
 #include "uplink-law-internal.h"
 
@@ -41,6 +46,8 @@ static void window_clear(struct dsr_uplink_window *w)
 	w->unique_kbit = 0.0;
 	w->wire_kbit = 0.0;
 	w->non_video_kbit = 0.0;
+	w->sent = 0.0;
+	w->retransmitted = 0.0;
 }
 
 static void window_pop(struct dsr_uplink_window *w)
@@ -50,6 +57,8 @@ static void window_pop(struct dsr_uplink_window *w)
 	w->unique_kbit -= oldest->unique_kbit;
 	w->wire_kbit -= oldest->wire_kbit;
 	w->non_video_kbit -= oldest->non_video_kbit;
+	w->sent -= oldest->sent;
+	w->retransmitted -= oldest->retransmitted;
 	w->head = (w->head + 1) % DSR_UPLINK_SLICES;
 	w->count--;
 }
@@ -67,6 +76,8 @@ static void window_push(struct dsr_uplink_window *w, const struct dsr_uplink_sli
 	w->unique_kbit += slice->unique_kbit;
 	w->wire_kbit += slice->wire_kbit;
 	w->non_video_kbit += slice->non_video_kbit;
+	w->sent += slice->sent;
+	w->retransmitted += slice->retransmitted;
 	while (w->count > 0 && w->media_ms - w->slices[w->head].media_ms >= span_ms)
 		window_pop(w);
 }
@@ -79,6 +90,15 @@ static double window_rate(const struct dsr_uplink_window *w, double kbit)
 	return NAN;
 }
 
+/* Packets resent over every packet sent across the window, once it spans a
+ * whole cycle. */
+static double window_retransmit_share(const struct dsr_uplink_window *w)
+{
+	if (w->sent > 0.0 && w->media_ms >= w->span_ms)
+		return fmax(w->retransmitted / w->sent, 0.0);
+	return NAN;
+}
+
 void dsr_uplink_track_reset(struct dsr_uplink_track *t)
 {
 	memset(t, 0, sizeof(*t));
@@ -87,6 +107,8 @@ void dsr_uplink_track_reset(struct dsr_uplink_track *t)
 	t->queue_points[1] = NAN;
 	t->queue_points[2] = NAN;
 	t->queue_low_rtt_ms = NAN;
+	t->retransmit_points[0] = NAN;
+	t->retransmit_points[1] = NAN;
 	t->cycle_low_rtt_ms = NAN;
 	t->quiet_low_rtt_ms = NAN;
 	t->non_video_kbps = NAN;
@@ -167,6 +189,13 @@ double dsr_uplink_track_slope(const struct dsr_uplink_track *t)
 	return (newer - older) / span;
 }
 
+/* Media time since the newest whole cycle began: the longest a queue has
+ * taken to rise from that cycle's low to where it stands now. */
+double dsr_uplink_track_since_reading_start(const struct dsr_uplink_track *t)
+{
+	return t->queue_span_ms[1] + t->since_point_ms;
+}
+
 void dsr_uplink_track_restart_quiet(struct dsr_uplink_track *t)
 {
 	t->quiet_ms = 0.0;
@@ -182,14 +211,19 @@ void dsr_uplink_track_rebaseline(struct dsr_uplink_track *t, double min_rtt_ms)
 	dsr_uplink_track_restart_quiet(t);
 }
 
-/* A cut moved the rate: drop the reading and the unfinished cycle, which hold
- * the old rate's queue, so the next reading lies wholly after the cut. */
+/* A cut moved the rate: drop the readings and the unfinished cycle, which
+ * hold the old rate's queue and resends, so the next readings lie wholly
+ * after the cut. */
 void dsr_uplink_track_restart_queue_cycle(struct dsr_uplink_track *t)
 {
 	t->queue_low_rtt_ms = NAN;
+	t->retransmit_points[0] = NAN;
+	t->retransmit_points[1] = NAN;
 	t->cycle_low_rtt_ms = NAN;
 	t->since_point_ms = 0.0;
 	t->since_point_wire_kbit = 0.0;
+	t->since_point_sent = 0;
+	t->since_point_retransmitted = 0;
 	dsr_uplink_track_restart_quiet(t);
 }
 
@@ -259,6 +293,8 @@ bool dsr_uplink_track_update(struct dsr_uplink_track *t, const struct dsr_uplink
 		.unique_kbit = unique_bits / 1000.0,
 		.wire_kbit = wire_bits / 1000.0,
 		.non_video_kbit = (mux_bits - video_bits) / 1000.0,
+		.sent = (double)sent,
+		.retransmitted = (double)retransmitted,
 	};
 	window_push(&t->cycle, &slice, keyframe_ms);
 	window_push(&t->used, &slice, fmax(DSR_UPLINK_USED_WINDOW_MS, keyframe_ms));
@@ -278,7 +314,11 @@ bool dsr_uplink_track_update(struct dsr_uplink_track *t, const struct dsr_uplink
 	}
 	t->since_point_ms += media_ms;
 	t->since_point_wire_kbit += wire_bits / 1000.0;
+	t->since_point_sent += sent;
+	t->since_point_retransmitted += retransmitted;
 	if (t->since_point_ms >= keyframe_ms) {
+		t->retransmit_points[0] = t->retransmit_points[1];
+		t->retransmit_points[1] = (double)t->since_point_retransmitted / (double)t->since_point_sent;
 		t->queue_points[0] = t->queue_points[1];
 		t->queue_points[1] = t->queue_points[2];
 		t->queue_points[2] = t->cycle_low_rtt_ms;
@@ -290,6 +330,8 @@ bool dsr_uplink_track_update(struct dsr_uplink_track *t, const struct dsr_uplink
 		t->cycle_low_rtt_ms = NAN;
 		t->since_point_ms = 0.0;
 		t->since_point_wire_kbit = 0.0;
+		t->since_point_sent = 0;
+		t->since_point_retransmitted = 0;
 	}
 
 	struct dsr_uplink_evidence e = {
@@ -299,6 +341,7 @@ bool dsr_uplink_track_update(struct dsr_uplink_track *t, const struct dsr_uplink
 		.cycle_unique_kbps = dsr_uplink_track_cycle_unique(t),
 		.non_video_kbps = t->non_video_kbps,
 		.retransmit_share = (double)retransmitted / (double)sent,
+		.cycle_retransmit_share = window_retransmit_share(&t->cycle),
 		.drops = now->dropped - prev.counters.dropped,
 		.acks = now->acks - prev.counters.acks,
 		.rtt_ms = rtt,

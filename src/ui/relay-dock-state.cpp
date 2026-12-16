@@ -136,11 +136,15 @@ bool RelayDock::keyMismatch() const
 	 * key fails exactly like streaming with a wrong one. The server counts
 	 * because a profile set up before this plugin routed over SRT still
 	 * points at the RTMPS ingest, which works but is the transport that
-	 * falls apart on a lossy uplink. Both are fixed by the same button. */
+	 * falls apart on a lossy uplink. Both are fixed by the same button.
+	 * The server is compared up to its query, as the repair compares it:
+	 * the figures there change when the relay retunes, and the repair
+	 * brings them up to date while nothing is streaming. */
 	char *server = dsr_route_current_server();
 	char *key = dsr_route_current_key();
+	const QString serverBase = QString::fromUtf8(server ? server : "").section(QLatin1Char('?'), 0, 0);
 	const bool mismatch = !key || targetKey != QString::fromUtf8(key) || !server ||
-			      targetServer != QString::fromUtf8(server);
+			      targetServer.section(QLatin1Char('?'), 0, 0) != serverBase;
 	bfree(server);
 	bfree(key);
 	return mismatch;

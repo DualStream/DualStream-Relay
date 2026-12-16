@@ -96,9 +96,17 @@ static double rung_goodput(const struct rung *r)
 	return fmin(kbps, r->offered_kbps);
 }
 
+/* First-pass loss share of the sends, each packet the receiver reported
+ * missing counted once. libsrt counts a packet into pktSndLoss again on every
+ * repeat report that names it after its retransmission came up, so on a path
+ * whose retransmissions take longer than the receiver's report interval the
+ * counter passes the packets sent. Every missing packet is retransmitted at
+ * least once or abandoned as too late, which bounds the count as well. */
 static double rung_loss(const struct rung *r)
 {
-	return r->sent ? (double)r->lost / (double)r->sent : 0.0;
+	const uint64_t bound = r->retransmitted + r->dropped;
+	const uint64_t lost = r->lost < bound ? r->lost : bound;
+	return r->sent ? (double)lost / (double)r->sent : 0.0;
 }
 
 static uint64_t grown(uint64_t now, uint64_t before)

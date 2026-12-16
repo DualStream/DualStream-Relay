@@ -265,10 +265,10 @@ void DestinationDialog::submitEdit()
 	const QString canvas = canvasCombo->currentData().toString();
 	if (canvas != existing.canvas)
 		body.insert(QStringLiteral("canvas"), canvas);
-	/* Kept on this machine, so the dock can say before the next go-live
-	 * that one stream needs setting up again. */
-	if (ytMode && canvas == QLatin1String("both"))
-		dsrSetYouTubeOneStreamChosen(existing.id, ytMode->currentData().toBool());
+	/* Kept on this machine once the save goes through, so the dock can say
+	 * before the next go-live that one stream needs setting up again. */
+	const bool rememberMode = ytMode && canvas == QLatin1String("both");
+	const bool oneStream = rememberMode && ytMode->currentData().toBool();
 	const int audioBus = audioCombo->currentData().toInt();
 	if (audioBus != existing.audioBus)
 		body.insert(QStringLiteral("audio_bus"), audioBus);
@@ -328,6 +328,8 @@ void DestinationDialog::submitEdit()
 	}
 
 	if (body.isEmpty()) {
+		if (rememberMode)
+			dsrSetYouTubeOneStreamChosen(existing.id, oneStream);
 		accept();
 		return;
 	}
@@ -336,13 +338,15 @@ void DestinationDialog::submitEdit()
 
 	QPointer<DestinationDialog> self(this);
 	const QString id = existing.id;
-	destinations->modify(id, body, [self, id, target](bool ok, QString errorKey) {
+	destinations->modify(id, body, [self, id, target, rememberMode, oneStream](bool ok, QString errorKey) {
 		if (!self)
 			return;
 		if (!ok) {
 			self->showError(errorKey);
 			return;
 		}
+		if (rememberMode)
+			dsrSetYouTubeOneStreamChosen(id, oneStream);
 		if (!target.isEmpty())
 			dsrSecretStore(id, target);
 		self->accept();

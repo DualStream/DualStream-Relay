@@ -42,9 +42,9 @@ struct dsr_srt_link;
 
 struct dsr_srt_link *dsr_srt_link_create(void);
 
-/* A stream is paced by libsrt at its measured input rate plus a quarter. The
- * upload probe paces itself, and must not be held to the rate it sends at
- * while it looks for the line's limit. */
+/* A stream is paced by libsrt at its measured input rate with as much again
+ * for resends. The upload probe paces itself, and must not be held to the
+ * rate it sends at while it looks for the line's limit. */
 enum dsr_srt_pacing {
 	DSR_SRT_PACED,
 	DSR_SRT_UNPACED,

@@ -235,7 +235,11 @@ bool dsr_srt_prepare(const char *relay_url, char **server_out, char **stream_id_
 	 * that is already close to full, the retransmissions cause more loss,
 	 * which causes more retransmissions, until the link carries mostly
 	 * repeats and the relay gets a broken picture. maxbw=0 paces the sender
-	 * at its measured input rate plus libsrt's 25% overhead allowance. */
+	 * at its measured input rate plus libsrt's 25% overhead allowance. The
+	 * plugin's own output reads only the address and latency from here and
+	 * paces itself, so this reaches only OBS's SRT output, which has no
+	 * upload budget behind it. That keeps the default rather than give
+	 * resends more of an upload that may already be full. */
 	if (!has_maxbw)
 		dstr_cat(&server, "&maxbw=0");
 

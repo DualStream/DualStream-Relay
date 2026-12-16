@@ -34,10 +34,16 @@ QString dsrText(const char *key);
 /* Display name of a destination's canvas: "landscape", "portrait" or "both". */
 QString dsrCanvasDisplay(const QString &canvas);
 
-/* Plain words for a code the relay puts on a destination's status row to
- * say why the picture is not what was sent. Empty for anything else, which
- * is shown as the relay wrote it. */
+/* Plain words for a code the relay puts on a destination's status row, or
+ * empty for a code without them. */
 QString dsrDestErrorText(const QString &code);
+
+/* What to say under a destination the relay is not carrying, refused or
+ * ended: the code's plain words, or for a code without them a plain
+ * sentence naming it. Empty for no code, and for a code about a running
+ * stream, which says nothing true of a destination the relay is not
+ * carrying. */
+QString dsrDestRefusalText(const QString &code);
 
 /* Whether a code describes a stream that is running, as opposed to why a
  * destination was refused. */

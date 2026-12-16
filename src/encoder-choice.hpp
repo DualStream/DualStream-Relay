@@ -25,6 +25,12 @@ with this program. If not, see <https://www.gnu.org/licenses/>
  * same machine, with obs_x264 as the floor. */
 const char *dsrPickH264EncoderId();
 
+/* The H.264 encoder on the same hardware as `sourceId`, an encoder of another
+ * codec the user picked: NVENC for NVENC, AMF for AMF, Quick Sync for Quick
+ * Sync. Anything else, or hardware with no H.264 encoder registered, gets the
+ * pick above. */
+const char *dsrPickH264EncoderIdFor(const char *sourceId);
+
 /* The HEVC encoder for a rendition Twitch dictates in HEVC. Hardware only,
  * since OBS ships no software HEVC encoder; null when this machine has none,
  * in which case such a rendition cannot be encoded here. */

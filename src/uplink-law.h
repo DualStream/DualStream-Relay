@@ -35,7 +35,7 @@ extern "C" {
  * This keeps one budget for the whole upload, shared by the desktop and
  * mobile streams because they leave on the same line, and moves it on what
  * the SRT sockets report: packets given up as too late, a queue building in
- * the router, and resends eating the room left for them.
+ * the router, and resends that hold across whole keyframe cycles.
  *
  * Nothing here reads a clock. Each socket is sampled as its data flows and
  * the time between two samples is the media time they span, so a stream that
@@ -121,7 +121,10 @@ struct dsr_uplink_evidence {
 	/* The same over the stream's last keyframe cycle. */
 	double cycle_unique_kbps;
 	double non_video_kbps;
+	/* Resends over everything sent, in this sample and over the stream's
+	 * last keyframe cycle. */
 	double retransmit_share;
+	double cycle_retransmit_share;
 	uint64_t drops;
 	uint64_t acks;
 	double rtt_ms;

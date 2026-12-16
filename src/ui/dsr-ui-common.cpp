@@ -71,17 +71,37 @@ const DestErrorWords kDestErrorWords[] = {
 	/* About a stream that is running. */
 	{"PASSTHROUGH_UNFIT", true},
 	{"LADDER_NOT_HONOURED", true},
+	{"PLAN_NOT_HONOURED", true},
 	{"INGEST_UNREADABLE", true},
+	{"PLATFORM_GOLIVE_FAILED", true},
 	{"YT_LATENCY_CAPS_1080P", true},
 	{"YT_DUAL_FALLBACK", true},
 	{"YT_VERTICAL_FEED_MISSING", true},
 	{"YT_VERTICAL_FEED_TIMEOUT", true},
 	/* Why a destination was refused. */
 	{"PLAN_NO_RENDITION", false},
+	{"TWITCH_NEEDS_H264", false},
 	{"NO_ACCOUNT", false},
 	{"ACCOUNT_INACTIVE", false},
 	{"PLATFORM_MISMATCH", false},
 	{"UNKNOWN_PLATFORM", false},
+	{"TOKEN_EXPIRED", false},
+	{"RESOLVE_ERROR", false},
+	{"MISSING_CUSTOM_RTMP", false},
+	{"EMPTY_KEY", false},
+	{"BAD_SCHEME", false},
+	{"BAD_URL", false},
+	{"PRIVATE_HOST", false},
+	{"TWITCH_KEY_FAILED", false},
+	{"TWITCH_NO_KEY", false},
+	{"KICK_KEY_FAILED", false},
+	{"KICK_NO_KEY", false},
+	{"KICK_BAD_URL", false},
+	{"YT_API_FAILED", false},
+	{"YT_NO_STREAM", false},
+	{"YT_NO_BROADCAST", false},
+	{"YT_QUOTA_EXHAUSTED", false},
+	{"X_TOKEN_STALE", false},
 	{"X_INVALID", false},
 	{"X_CREDITS_DEPLETED", false},
 	{"X_SCOPES", false},
@@ -94,6 +114,8 @@ const DestErrorWords kDestErrorWords[] = {
 	{"X_NO_KEY", false},
 	{"X_NO_SOURCE", false},
 	{"X_LANDSCAPE_ONLY", false},
+	/* Why a destination the relay keeps retrying is not live. */
+	{"FACEBOOK_LIVE_ENDED", false},
 };
 } // namespace
 
@@ -115,6 +137,14 @@ bool dsrDestErrorAboutRunning(const QString &code)
 			return known.running;
 	}
 	return false;
+}
+
+QString dsrDestRefusalText(const QString &code)
+{
+	if (code.isEmpty() || dsrDestErrorAboutRunning(code))
+		return QString();
+	const QString words = dsrDestErrorText(code);
+	return words.isEmpty() ? dsrText("DestError.Fallback").arg(code) : words;
 }
 
 QFrame *dsrMakeSeparator()

@@ -182,6 +182,17 @@ void dsr_ladder_uplink_measure(struct dsr_ladder_output *o)
 	}
 }
 
+/* The encoder now in slot 0 sets the tier, read before any rate is written
+ * to it. What was written to the one before it went with that one. */
+void dsr_ladder_uplink_encoder_replaced(struct dsr_ladder_output *o)
+{
+	o->rates_saved = false;
+	o->written_kbps = 0;
+	obs_encoder_t *encoder = obs_output_get_video_encoder2(o->output, 0);
+	o->tier_steerable = false;
+	o->tier_kbps = encoder ? encoder_tier(encoder, &o->tier_steerable) : 0;
+}
+
 void dsr_ladder_uplink_join(struct dsr_ladder_output *o)
 {
 	o->uplink_joined = false;

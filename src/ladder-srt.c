@@ -48,14 +48,29 @@ typedef void SRT_LOG_HANDLER_FN(void *opaque, int level, const char *file, int l
 
 /* Seven transport packets, the payload every live SRT message carries. */
 #define PAYLOAD_SIZE 1316
-/* The relay recommends a send buffer this size for the bitrates it takes. */
-#define SEND_BUFFER_BYTES 1000000
-/* A send that cannot be queued within the link's own retransmission window
- * plus this margin means the link has stopped carrying anything; erroring
- * out lets the output reconnect instead of standing still. */
+/* The send buffer, 25,600 packets of 1,472 bytes, the most libsrt keeps in
+ * flight. A packet leaves it once acknowledged, or once it is older than the
+ * relay's latency (a second at least) plus 20 ms and too late to be of use, so
+ * this is room for that whole window at every bitrate the relay takes. A
+ * buffer that fills blocks the send instead. */
+#define SEND_BUFFER_BYTES 37683200
+/* A send blocks only while the buffer is full, which the late drop keeps from
+ * lasting on a link that still carries anything. Past the window plus this
+ * margin the send gives up and the output reconnects. */
 #define SEND_TIMEOUT_MARGIN_MS 1000
+/* A relay that stops answering at all is found here: after this long with
+ * nothing heard, libsrt breaks the link and the next send fails. This is
+ * libsrt's default, set here so another build of it cannot change it. */
+#define PEER_IDLE_TIMEOUT_MS 5000
 /* How long one connection attempt may take before the next address is tried. */
 #define CONNECT_TIMEOUT_MS 3000
+/* Pacing headroom over the measured input rate, percent, libsrt's highest.
+ * New packets and resends share that one ceiling and resends leave first, so
+ * a backlog drains only at the headroom above the stream's own rate. At the
+ * default 25% a burst the size of a keyframe takes seconds to clear and runs
+ * into the late drop; at 100% it clears at the full stream rate. The upload
+ * budget reads resends over whole keyframe cycles for the same reason. */
+#define PACING_HEADROOM_PERCENT 100
 
 struct dsr_srt_link {
 	/* Guards the socket handle: the owner's thread swaps it while the
@@ -146,8 +161,8 @@ static bool set_int_option(SRTSOCKET socket, SRT_SOCKOPT option, const char *nam
 
 static bool set_socket_options(SRTSOCKET socket, const char *stream_id, int latency_ms, enum dsr_srt_pacing pacing)
 {
-	/* Paced at the measured input rate plus 25%, the same as the plain
-	 * stream (see dsr_srt_prepare), or left to the caller. */
+	/* Paced at the measured input rate with as much again for resends, or
+	 * left to the caller. */
 	const int64_t max_bandwidth = pacing == DSR_SRT_PACED ? 0 : -1;
 	const SRT_TRANSTYPE live = SRTT_LIVE;
 
@@ -160,9 +175,12 @@ static bool set_socket_options(SRTSOCKET socket, const char *stream_id, int late
 	    !set_int_option(socket, SRTO_TLPKTDROP, "SRTO_TLPKTDROP", 1) ||
 	    !set_int_option(socket, SRTO_SNDBUF, "SRTO_SNDBUF", SEND_BUFFER_BYTES) ||
 	    !set_int_option(socket, SRTO_CONNTIMEO, "SRTO_CONNTIMEO", CONNECT_TIMEOUT_MS) ||
+	    !set_int_option(socket, SRTO_PEERIDLETIMEO, "SRTO_PEERIDLETIMEO", PEER_IDLE_TIMEOUT_MS) ||
 	    !set_int_option(socket, SRTO_SNDTIMEO, "SRTO_SNDTIMEO", latency_ms + SEND_TIMEOUT_MARGIN_MS))
 		return false;
 	if (srt_setsockopt(socket, 0, SRTO_MAXBW, &max_bandwidth, sizeof(max_bandwidth)) < 0)
+		return false;
+	if (pacing == DSR_SRT_PACED && !set_int_option(socket, SRTO_OHEADBW, "SRTO_OHEADBW", PACING_HEADROOM_PERCENT))
 		return false;
 	/* The stream id names the ingest path. It opens with a '#', which is
 	 * why it must never ride inside the URL. */

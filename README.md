@@ -114,7 +114,9 @@ joins or leaves within a few seconds. You do not have to stop streaming. It
 asks you to confirm first, so a stray click cannot knock a platform offline.
 
 **Live status for every platform**, including the exact error a platform
-gave if it turned the stream away.
+gave if it turned the stream away. When Facebook ends a live video at its
+8-hour limit, the panel says so and opens Facebook Live Producer for you.
+Start a new live there and the relay reconnects by itself.
 
 **A mobile version of your scenes.** For TikTok, Reels and YouTube Shorts,
 which want a tall video rather than a wide one. Turn on Mobile and you get a
@@ -134,6 +136,18 @@ destination to dual format and Twitch gets your desktop stream and your
 mobile one in the same broadcast, so viewers holding a phone upright see the
 mobile one. Every version Twitch asks for is encoded on your machine and
 sent on the one connection you already have to DualStream.
+
+**YouTube on desktop and mobile in one stream.** Set a YouTube destination's
+Mobile on YouTube option to One stream and your mobile stream becomes the
+vertical stream of the same YouTube broadcast, so viewers holding a phone
+upright see it. The destination's Edit window walks you through it: create
+the stream, turn on its vertical stream in YouTube Studio, then confirm it in
+OBS. Two streams sends them as separate YouTube streams instead.
+
+**A stream every platform can play.** If your OBS stream encoder is set to
+HEVC or AV1, the plugin sends your stream in H.264 on the same hardware,
+because Twitch and some other platforms take nothing else. Your OBS settings
+stay as they are.
 
 **You never type your password into OBS.** Signing in happens in your
 browser.

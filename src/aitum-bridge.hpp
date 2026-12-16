@@ -48,8 +48,12 @@ struct DsrDestination;
  *
  *   dualstream_relay_status(out bool ready, out string reason,
  *                           out string mobile_canvas, out string notice,
- *                           out bool routed), routed while OBS's own stream
- *                           output points at the relay
+ *                           out bool routed, out string icon,
+ *                           out string page), routed while OBS's own stream
+ *                           output points at the relay; icon is the path of
+ *                           DualStream's mark and page the address of the
+ *                           account's page on the website, which Stream
+ *                           Suite shows as its DualStream tab
  *   dualstream_relay_sync_outputs(in string scope, in ptr outputs), an
  *                               obs_data_array_t of { id, server, key,
  *                               canvas }: every output in scope marked for
@@ -122,6 +126,7 @@ private:
 		QString reason;
 		QString mobileCanvas;
 		QString notice;
+		QString page;
 		QString scope;
 		QHash<QString, QPair<QString, QString>> states;
 
@@ -153,6 +158,7 @@ private:
 	QVector<Row> buildRows(const QString &mobileCanvas) const;
 	QPair<QString, QString> rowState(const DsrDestination &dest) const;
 	void takeSetDestination(const QString &id, bool enabled);
+	static QString refusalText(const QString &code);
 
 	/* In aitum-bridge-sync.cpp: bringing each output's destination in line
 	 * with what Stream Suite last said. */

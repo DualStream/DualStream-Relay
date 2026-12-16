@@ -49,6 +49,18 @@ uint32_t activeShortest = 0;
 bool preparedPending = false;
 uint64_t sessionCounter = 0;
 QByteArray sessionNote;
+QByteArray encoderNote;
+bool parameterSetsMissing = false;
+
+size_t copyNote(const QByteArray &note, char *buf, size_t len)
+{
+	if (!buf || len == 0)
+		return note.size();
+	const size_t copied = (size_t)note.size() < len - 1 ? (size_t)note.size() : len - 1;
+	memcpy(buf, note.constData(), copied);
+	buf[copied] = '\0';
+	return copied;
+}
 
 /* Whether the canvas OBS would send now is above what the relay carries to
  * every platform whole. Read from OBS each time it is asked, so the answer
@@ -170,6 +182,8 @@ uint64_t dsr_ladder_begin_session(void)
 	activeShortest = 0;
 	desktopLadderActive = false;
 	sessionNote.clear();
+	encoderNote.clear();
+	parameterSetsMissing = false;
 	return ++sessionCounter;
 }
 
@@ -202,12 +216,19 @@ void dsrLadderSetNote(const QString &note)
 size_t dsr_ladder_note(char *buf, size_t len)
 {
 	const std::lock_guard<std::mutex> lock(stateMutex);
-	if (!buf || len == 0)
-		return sessionNote.size();
-	const size_t copied = (size_t)sessionNote.size() < len - 1 ? (size_t)sessionNote.size() : len - 1;
-	memcpy(buf, sessionNote.constData(), copied);
-	buf[copied] = '\0';
-	return copied;
+	return copyNote(sessionNote, buf, len);
+}
+
+void dsrLadderSetEncoderNote(const QString &note)
+{
+	const std::lock_guard<std::mutex> lock(stateMutex);
+	encoderNote = note.toUtf8();
+}
+
+size_t dsr_ladder_encoder_note(char *buf, size_t len)
+{
+	const std::lock_guard<std::mutex> lock(stateMutex);
+	return copyNote(encoderNote, buf, len);
 }
 
 void dsr_ladder_report_fallback(const char *reason)
@@ -218,7 +239,14 @@ void dsr_ladder_report_fallback(const char *reason)
 
 void dsr_ladder_report_no_parameter_sets(void)
 {
-	dsrLadderSetNote(QString::fromUtf8(obs_module_text("Ladder.NoParameterSets")));
+	const std::lock_guard<std::mutex> lock(stateMutex);
+	parameterSetsMissing = true;
+}
+
+bool dsr_ladder_parameter_sets_missing(void)
+{
+	const std::lock_guard<std::mutex> lock(stateMutex);
+	return parameterSetsMissing;
 }
 
 void dsr_ladder_report_active(size_t renditions, const struct dsr_ladder_spec *spec)

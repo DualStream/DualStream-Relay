@@ -29,9 +29,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 /* The website and the bearer the dock last pushed. */
 void dsrLadderAuth(QByteArray &apiBase, QByteArray &bearer);
 
-/* The dock's note for this session, and whether a prepared configuration
+/* The dock's notes for this session, and whether a prepared configuration
  * is on the website waiting to be taken down once the session ends. */
 void dsrLadderSetNote(const QString &note);
+void dsrLadderSetEncoderNote(const QString &note);
 void dsrLadderSetPreparedPending(bool pending);
 void dsrLadderSetDesktopLadderActive(bool active);
 

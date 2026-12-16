@@ -37,7 +37,7 @@ struct dsr_uplink_law *dsr_uplink_law_create(uint32_t start_kbps, double keyfram
 	law->keyframe_ms = keyframe_ms;
 	law->budget = NAN;
 	law->start_kbps = start_kbps;
-	law->growth_step = 0.05;
+	law->growth_step = DSR_UPLINK_GROWTH_STEP_FIRST;
 	law->edge = NAN;
 	return law;
 }
@@ -49,7 +49,7 @@ void dsr_uplink_law_destroy(struct dsr_uplink_law *law)
 
 void dsr_uplink_law_open_start(struct dsr_uplink_law *law)
 {
-	law->growth_step = 0.25;
+	law->growth_step = DSR_UPLINK_GROWTH_STEP_MAX;
 }
 
 void dsr_uplink_law_set_rails(struct dsr_uplink_law *law, int leg, const struct dsr_uplink_rails *rails)

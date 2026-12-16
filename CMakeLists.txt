@@ -116,6 +116,7 @@ target_sources(
     src/ui/relay-dock-direct.cpp
     src/ui/relay-dock-events.cpp
     src/ui/relay-dock-notes.cpp
+    src/ui/relay-dock-warnings.cpp
     src/ui/relay-dock-rows.cpp
     src/ui/relay-dock-state.cpp
     src/ui/relay-dock-routing.cpp

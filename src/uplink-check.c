@@ -26,9 +26,24 @@ with this program. If not, see <https://www.gnu.org/licenses/>
  * when our own sending followed it: a cut the encoder had not taken yet, or
  * could not take, says nothing about whose queue it was. When our sending
  * fell by a share f of what it was, a queue of ours rising at slope s goes on
- * at s - f (1 + s), and one that is not ours goes on at s. After t ms it
- * should stand at q0 + (s - f (1 + s)) t, never below zero, if it is ours,
- * and at q0 + s t if not. It counts as ours when it stands in the nearer half.
+ * at s - f (1 + s), and one that is not ours goes on at s. The queue is read
+ * as the lowest of the cycle after the cut, and a cycle's low is where a
+ * rising queue stood when the cycle began and where a falling one stands when
+ * it ends. From q0 at the cut, after t ms the reading is q0 + (s - f (1 + s)) t,
+ * never below zero, if the queue is ours and falls, and q0 if it is not ours.
+ * It counts as ours when it stands in the nearer half. A cut that would not
+ * make our own queue fall by more than a clean queue reads near q0 either way,
+ * and stands unjudged.
+ *
+ * q0 is read from the round trip when the cut is made, and s is at least what
+ * the queue rose from the last cycle's low to q0: on a rising queue that low
+ * is where it stood a cycle before the cut, and a line whose burst allowance
+ * ran out fills faster than its lows show.
+ *
+ * That holds only while the bottleneck queues everything it is sent. One whose
+ * buffer is full drops what it cannot carry, so its queue stops rising however
+ * far past it we send. A queue that costs us any resend when the cut is judged
+ * is therefore ours, and the cut keeps what it took.
  *
  * Our sending is everything on the wire, resends included: the queue fills
  * with those too. */
@@ -46,11 +61,14 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #define GROWTH_SAMPLES 4
 #define GROWTH_STEP_RAMP 1.5
-#define GROWTH_STEP_MAX 0.25
 /* A budget the encoders did not fill was never tested: a scene sending 2 Mbps
  * of an allowed 3 says nothing about 4. */
 #define GROWTH_USED_SHARE 0.9
 #define FAST_RETURN_SHARE 0.9
+/* How long a budget at or past the level the last congestion cut came from
+ * holds clean, and unchanged, before growth steps past it: a whole used
+ * window, so the level was carried as a level and not in a burst. */
+#define EDGE_HOLD_MS DSR_UPLINK_USED_WINDOW_MS
 
 /* A stream that leaves or drops its socket takes a pending check with it, or
  * the check would wait on samples that never come and hold rules 2 and 3 off
@@ -112,6 +130,10 @@ bool dsr_uplink_check_queue_cut(struct dsr_uplink_law *law, int leg, const struc
 
 	const struct dsr_uplink_cut_check done = *check;
 	check->set = false;
+	if (dsr_uplink_retransmit_share(e) > 0.0) {
+		law->queue_run.set = false;
+		return false;
+	}
 	const double sent_now = dsr_uplink_track_cycle_wire(&law->tracks[leg]);
 	if (isnan(sent_now))
 		return false;
@@ -123,9 +145,10 @@ bool dsr_uplink_check_queue_cut(struct dsr_uplink_law *law, int leg, const struc
 	const double t = done.elapsed_ms;
 	const double s = done.slope_before;
 	const double if_ours = fmax(done.queue_start + (s - f * (1.0 + s)) * t, 0.0);
-	const double if_not = done.queue_start + s * t;
+	const double if_not = done.queue_start;
 	law->queue_run.set = false;
-	if (e->queue_ms <= if_ours + OWN_QUEUE_RESPONSE * (if_not - if_ours))
+	if (if_not - if_ours < DSR_UPLINK_CLEAN_QUEUE_MS ||
+	    e->queue_ms <= if_ours + OWN_QUEUE_RESPONSE * (if_not - if_ours))
 		return false;
 
 	law->suspended = true;
@@ -180,7 +203,9 @@ static double sum_used(const struct dsr_uplink_law *law)
 /* One step per keyframe cycle that was clean throughout, on every stream,
  * while what they sent over the used window filled the budget. Back toward
  * the budget the last congestion cut came from at the largest step, up to
- * 90% of it; past that 5%, growing by half again each step up to 25%. */
+ * 90% of it; then the first step at a time up to it; past it the first step,
+ * each from a level held clean for a whole used window. With no cut yet 5%,
+ * growing by half again each step up to 25%. */
 bool dsr_uplink_growth(struct dsr_uplink_law *law, int leg, const struct dsr_uplink_evidence *e, double budget,
 		       double floor, double ceiling, struct dsr_uplink_outcome *out)
 {
@@ -207,17 +232,31 @@ bool dsr_uplink_growth(struct dsr_uplink_law *law, int leg, const struct dsr_upl
 	if (isnan(sent) || sent < budget * GROWTH_USED_SHARE)
 		return false;
 
-	const double mark = isnan(law->edge) ? NAN : law->edge * FAST_RETURN_SHARE;
-	const bool returning = !isnan(mark) && mark - budget >= budget * DSR_UPLINK_MIN_MOVE_SHARE;
-	double to = returning ? fmin(budget * (1.0 + GROWTH_STEP_MAX), mark) : budget * (1.0 + law->growth_step);
+	/* A step that grew with every clean cycle would cross a level the line
+	 * has already failed to carry within two cycles of reaching it, and a
+	 * line with a burst allowance carries a level for a few cycles that it
+	 * cannot hold. */
+	const double edge = law->edge;
+	const double min_move = budget * DSR_UPLINK_MIN_MOVE_SHARE;
+	double to;
+	if (isnan(edge))
+		to = budget * (1.0 + law->growth_step);
+	else if (edge * FAST_RETURN_SHARE - budget >= min_move)
+		to = fmin(budget * (1.0 + DSR_UPLINK_GROWTH_STEP_MAX), edge * FAST_RETURN_SHARE);
+	else if (edge - budget >= min_move)
+		to = fmin(budget * (1.0 + DSR_UPLINK_GROWTH_STEP_FIRST), edge);
+	else if (t->clean_media_ms >= EDGE_HOLD_MS && t->since_change_ms >= EDGE_HOLD_MS)
+		to = budget * (1.0 + DSR_UPLINK_GROWTH_STEP_FIRST);
+	else
+		return false;
 	to = fmin(to, ceiling);
-	if (to - budget < budget * DSR_UPLINK_MIN_MOVE_SHARE)
+	if (to - budget < min_move)
 		return false;
 
 	if (!dsr_uplink_change(law, DSR_UPLINK_RULE_GROWTH, budget, to, floor, ceiling, out))
 		return false;
 	law->queue_run.set = false;
-	if (!returning)
-		law->growth_step = fmin(law->growth_step * GROWTH_STEP_RAMP, GROWTH_STEP_MAX);
+	if (isnan(edge))
+		law->growth_step = fmin(law->growth_step * GROWTH_STEP_RAMP, DSR_UPLINK_GROWTH_STEP_MAX);
 	return true;
 }

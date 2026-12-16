@@ -49,6 +49,21 @@ const char *dsrPickH264EncoderId()
 	return id ? id : "obs_x264";
 }
 
+const char *dsrPickH264EncoderIdFor(const char *sourceId)
+{
+	static const char *const nvenc[] = {"obs_nvenc_h264_tex", "ffmpeg_nvenc"};
+	static const char *const amf[] = {"h264_texture_amf"};
+	static const char *const qsv[] = {"obs_qsv11_v2", "obs_qsv11"};
+	const char *id = nullptr;
+	if (sourceId && strstr(sourceId, "nvenc"))
+		id = firstRegistered(nvenc, sizeof(nvenc) / sizeof(nvenc[0]));
+	else if (sourceId && strstr(sourceId, "_amf"))
+		id = firstRegistered(amf, sizeof(amf) / sizeof(amf[0]));
+	else if (sourceId && strstr(sourceId, "qsv"))
+		id = firstRegistered(qsv, sizeof(qsv) / sizeof(qsv[0]));
+	return id ? id : dsrPickH264EncoderId();
+}
+
 const char *dsrPickHevcEncoderId()
 {
 	static const char *const preferred[] = {"obs_nvenc_hevc_tex", "obs_nvenc_hevc_cuda", "ffmpeg_hevc_nvenc",

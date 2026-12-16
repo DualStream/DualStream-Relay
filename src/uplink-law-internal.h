@@ -49,11 +49,20 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #define DSR_UPLINK_MIN_MOVE_SHARE 0.01
 
+/* Growth's first step, and its largest. */
+#define DSR_UPLINK_GROWTH_STEP_FIRST 0.05
+#define DSR_UPLINK_GROWTH_STEP_MAX 0.25
+
+/* One sample's part of a window: the media time it spans, what it sent and
+ * what its muxer made besides the video, kbit, and the packets it sent and
+ * resent. */
 struct dsr_uplink_slice {
 	double media_ms;
 	double unique_kbit;
 	double wire_kbit;
 	double non_video_kbit;
+	double sent;
+	double retransmitted;
 };
 
 /* The most recent samples that together span at least span_ms of media, and
@@ -67,6 +76,8 @@ struct dsr_uplink_window {
 	double unique_kbit;
 	double wire_kbit;
 	double non_video_kbit;
+	double sent;
+	double retransmitted;
 };
 
 struct dsr_uplink_previous {
@@ -93,9 +104,16 @@ struct dsr_uplink_track {
 	/* The low the queue is read from: the last whole cycle's, and none
 	 * after a cut until a whole cycle has passed. */
 	double queue_low_rtt_ms;
+	/* The resend share of the two most recent whole cycles, oldest first,
+	 * and none after a cut until a whole cycle has passed. */
+	double retransmit_points[2];
+	/* The unfinished cycle: its lowest round trip so far, media time, wire
+	 * kbit, and packets sent and resent. */
 	double cycle_low_rtt_ms;
 	double since_point_ms;
 	double since_point_wire_kbit;
+	uint64_t since_point_sent;
+	uint64_t since_point_retransmitted;
 	/* The baseline watch: media time nothing lost has interrupted, and the
 	 * lowest round trip across it. */
 	double quiet_ms;
@@ -106,7 +124,6 @@ struct dsr_uplink_track {
 	struct dsr_uplink_window used;
 	bool has_latest;
 	struct dsr_uplink_evidence latest;
-	uint32_t high_retransmit_streak;
 	uint32_t clean_samples;
 	double clean_media_ms;
 	double since_change_ms;
@@ -150,7 +167,9 @@ struct dsr_uplink_law {
 	uint32_t start_kbps;
 	double growth_step;
 	/* The budget the last congestion cut came from: a rate the line failed
-	 * to carry. Growth goes back toward it fast and past it slowly. */
+	 * to carry. Growth goes back toward it fast, closes on it a first step
+	 * at a time, and passes it only from a level held clean for a used
+	 * window. */
 	double edge;
 	struct dsr_uplink_cut_check check;
 	struct dsr_uplink_queue_run queue_run;
@@ -172,6 +191,7 @@ double dsr_uplink_track_cycle_wire(const struct dsr_uplink_track *t);
 double dsr_uplink_track_rising_slope(const struct dsr_uplink_track *t);
 double dsr_uplink_track_slope_wire(const struct dsr_uplink_track *t);
 double dsr_uplink_track_slope(const struct dsr_uplink_track *t);
+double dsr_uplink_track_since_reading_start(const struct dsr_uplink_track *t);
 void dsr_uplink_track_rebaseline(struct dsr_uplink_track *t, double min_rtt_ms);
 void dsr_uplink_track_restart_quiet(struct dsr_uplink_track *t);
 void dsr_uplink_track_restart_queue_cycle(struct dsr_uplink_track *t);
@@ -181,6 +201,7 @@ void dsr_uplink_bounds(const struct dsr_uplink_law *law, double *floor, double *
 void dsr_uplink_setpoints(const struct dsr_uplink_law *law, double budget, bool has[DSR_UPLINK_LEGS],
 			  uint32_t setpoint[DSR_UPLINK_LEGS]);
 bool dsr_uplink_clean(const struct dsr_uplink_evidence *e);
+double dsr_uplink_retransmit_share(const struct dsr_uplink_evidence *e);
 bool dsr_uplink_change(struct dsr_uplink_law *law, enum dsr_uplink_rule rule, double from, double to, double floor,
 		       double ceiling, struct dsr_uplink_outcome *out);
 bool dsr_uplink_step(struct dsr_uplink_law *law, int leg, const struct dsr_uplink_evidence *e,
