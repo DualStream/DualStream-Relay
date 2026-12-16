@@ -24,7 +24,6 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <QApplication>
 #include <QClipboard>
-#include <QDesktopServices>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -46,6 +45,7 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	destinations = new RelayDestinations(auth, this);
 	status = new RelayStatus(auth, this);
 	aitumBridge = new AitumBridge(auth, destinations, status, this);
+	connect(aitumBridge, &AitumBridge::purchaseRequested, this, &RelayDock::openPremium);
 
 	QVBoxLayout *root = new QVBoxLayout(this);
 	root->setContentsMargins(12, 12, 12, 12);
@@ -200,7 +200,7 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 			auth->cancelPairing();
 			break;
 		case State::Lapsed:
-			QDesktopServices::openUrl(QUrl(auth->webUrl(QStringLiteral("/dashboard"))));
+			openPremium();
 			break;
 		case State::Unconfigured:
 			openAddDialog();

@@ -49,11 +49,13 @@ struct DsrDestination;
  *   dualstream_relay_status(out bool ready, out string reason,
  *                           out string mobile_canvas, out string notice,
  *                           out bool routed, out string icon,
- *                           out string page), routed while OBS's own stream
- *                           output points at the relay; icon is the path of
- *                           DualStream's mark and page the address of the
- *                           account's page on the website, which Stream
- *                           Suite shows as its DualStream tab
+ *                           out string page, out bool purchase), routed
+ *                           while OBS's own stream output points at the
+ *                           relay; icon is the path of DualStream's mark and
+ *                           page the address of the account's page on the
+ *                           website, which Stream Suite shows as its
+ *                           DualStream tab; purchase is true when the
+ *                           account is signed in without a subscription
  *   dualstream_relay_sync_outputs(in string scope, in ptr outputs), an
  *                               obs_data_array_t of { id, server, key,
  *                               canvas }: every output in scope marked for
@@ -76,6 +78,10 @@ struct DsrDestination;
  *                               Suite output are left out; it has its row.
  *   dualstream_relay_set_destination(in string id, in bool enabled,
  *                                    out bool success)
+ *   dualstream_relay_purchase(out bool opened), opens DualStream's Premium
+ *                             window, which takes payment through Stripe.
+ *                             opened is false when status has purchase
+ *                             false.
  *   signal dualstream_relay_changed(), raised when any of the above would
  *   answer differently
  *
@@ -91,8 +97,14 @@ public:
 
 	/* Pushed by the relay dock, which is what knows the subscription state:
 	 * whether this account can relay right now and, when it cannot, why,
-	 * and whether OBS's stream output points at the relay. */
-	void setReady(bool ready, const QString &reason, bool routed);
+	 * whether OBS's stream output points at the relay, and whether the
+	 * account is signed in without a subscription. */
+	void setReady(bool ready, const QString &reason, bool routed, bool purchase);
+
+signals:
+	/* Stream Suite's Get Premium button was pressed. The dock owns the
+	 * Premium window and opens it. */
+	void purchaseRequested();
 
 private:
 	struct Output {
@@ -122,6 +134,7 @@ private:
 	struct Snapshot {
 		bool ready = false;
 		bool routed = false;
+		bool purchase = false;
 		QVector<Row> rows;
 		QString reason;
 		QString mobileCanvas;
@@ -140,6 +153,7 @@ private:
 	static void onOutputState(void *data, calldata_t *cd);
 	static void onDestinations(void *data, calldata_t *cd);
 	static void onSetDestination(void *data, calldata_t *cd);
+	static void onPurchase(void *data, calldata_t *cd);
 	static void onStartStop(calldata_t *cd, bool start);
 	static void onFrontendEvent(enum obs_frontend_event event, void *data);
 
@@ -150,11 +164,11 @@ private:
 	 * own, portrait for the one the mobile program is taken from, empty
 	 * for any other, which the relay has no room for. */
 	QString canvasRole(const QString &canvasName) const;
-	QPair<QString, QString> stateOf(const QString &id) const;
 	void recompute();
 
-	/* In aitum-bridge-rows.cpp: the account's own destinations, for the
-	 * rows Stream Suite shows under its built-in stream. */
+	/* In aitum-bridge-rows.cpp: row state for Stream Suite's relayed outputs
+	 * and for the account's destinations under its built-in stream. */
+	QPair<QString, QString> stateOf(const QString &id) const;
 	QVector<Row> buildRows(const QString &mobileCanvas) const;
 	QPair<QString, QString> rowState(const DsrDestination &dest) const;
 	void takeSetDestination(const QString &id, bool enabled);
@@ -182,6 +196,7 @@ private:
 	bool ready = false;
 	QString reason;
 	bool routed = false;
+	bool purchase = false;
 	/* Turned on or off from Stream Suite, kept until the list says so, so
 	 * the row does not flick back while the write is out. */
 	QHash<QString, bool> pendingEnabled;

@@ -28,7 +28,6 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "relay-auth.hpp"
 #include "relay-destinations.hpp"
-#include "relay-output.h"
 #include "relay-status.hpp"
 #include "vertical-canvas.hpp"
 
@@ -65,11 +64,6 @@ QString mobileCanvasName()
 	return name;
 }
 
-bool relayStreaming()
-{
-	return obs_frontend_streaming_active() && dsr_route_is_relay();
-}
-
 QPair<QString, QString> state(const char *name, const QString &detail = QString())
 {
 	return qMakePair(QString::fromLatin1(name), detail);
@@ -79,7 +73,7 @@ QPair<QString, QString> state(const char *name, const QString &detail = QString(
 
 bool AitumBridge::Snapshot::operator==(const Snapshot &other) const
 {
-	return ready == other.ready && routed == other.routed && reason == other.reason &&
+	return ready == other.ready && routed == other.routed && purchase == other.purchase && reason == other.reason &&
 	       mobileCanvas == other.mobileCanvas && notice == other.notice && scope == other.scope &&
 	       page == other.page && states == other.states && rows == other.rows;
 }
@@ -110,7 +104,7 @@ AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, Relay
 			proc_handler_add(ph,
 					 "void dualstream_relay_status(out bool ready, out string reason, "
 					 "out string mobile_canvas, out string notice, out bool routed, "
-					 "out string icon, out string page)",
+					 "out string icon, out string page, out bool purchase)",
 					 onStatus, nullptr);
 			proc_handler_add(ph, "void dualstream_relay_destinations(out ptr destinations)",
 					 onDestinations, nullptr);
@@ -128,6 +122,7 @@ AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, Relay
 					 "void dualstream_relay_output_state(in string id, out string state, "
 					 "out string detail)",
 					 onOutputState, nullptr);
+			proc_handler_add(ph, "void dualstream_relay_purchase(out bool opened)", onPurchase, nullptr);
 			signal_handler_add(obs_get_signal_handler(), "void dualstream_relay_changed()");
 			procsAdded = true;
 		}
@@ -160,13 +155,14 @@ AitumBridge::~AitumBridge()
 	liveBridge = nullptr;
 }
 
-void AitumBridge::setReady(bool isReady, const QString &why, bool isRouted)
+void AitumBridge::setReady(bool isReady, const QString &why, bool isRouted, bool canPurchase)
 {
-	if (ready == isReady && reason == why && routed == isRouted)
+	if (ready == isReady && reason == why && routed == isRouted && purchase == canPurchase)
 		return;
 	ready = isReady;
 	reason = why;
 	routed = isRouted;
+	purchase = canPurchase;
 	reconcileAll();
 	recompute();
 }
@@ -203,6 +199,7 @@ void AitumBridge::onStatus(void *, calldata_t *cd)
 	calldata_set_string(cd, "notice", snap.notice.toUtf8().constData());
 	calldata_set_bool(cd, "routed", snap.routed);
 	calldata_set_string(cd, "page", snap.page.toUtf8().constData());
+	calldata_set_bool(cd, "purchase", snap.purchase);
 
 	/* Our mark for the row the relay takes over, as a file path so Stream
 	 * Suite never has to carry our artwork. */
@@ -348,6 +345,22 @@ void AitumBridge::onSetDestination(void *, calldata_t *cd)
 	calldata_set_bool(cd, "success", accepted);
 }
 
+/* Called from Stream Suite on the UI thread. The window opens on the next
+ * pass of the event loop, not inside Stream Suite's click handler. */
+void AitumBridge::onPurchase(void *, calldata_t *cd)
+{
+	const QMutexLocker lock(&bridgeMutex);
+	AitumBridge *self = liveBridge;
+	bool opened = false;
+	if (self) {
+		const QMutexLocker inner(&self->snapshotMutex);
+		opened = self->snapshot.purchase;
+	}
+	if (opened)
+		QMetaObject::invokeMethod(self, &AitumBridge::purchaseRequested, Qt::QueuedConnection);
+	calldata_set_bool(cd, "opened", opened);
+}
+
 void AitumBridge::takeOutputs(const QString &scope, const QHash<QString, Output> &incoming)
 {
 	currentScope = scope;
@@ -407,51 +420,6 @@ QString AitumBridge::canvasRole(const QString &name) const
 	return QString();
 }
 
-QPair<QString, QString> AitumBridge::stateOf(const QString &id) const
-{
-	const Output output = outputs.value(id);
-	if (!output.relay)
-		return state("off");
-	if (canvasRole(output.canvas).isEmpty())
-		return state("unsupported", text("Aitum.CanvasUnsupported"));
-	if (!auth->signedIn())
-		return state("unavailable", text("Aitum.SignIn"));
-	if (!ready)
-		return state("unavailable", reason);
-	if (failures.contains(id))
-		return state("error", failures.value(id));
-
-	const QString destId = links.value(id);
-	const DsrDestination *dest = nullptr;
-	for (const DsrDestination &candidate : destinations->list()) {
-		if (candidate.id == destId) {
-			dest = &candidate;
-			break;
-		}
-	}
-	if (destId.isEmpty() || !dest)
-		return state("pending");
-
-	/* What was pressed stands over what the list says until the list has
-	 * been read again, so the button does not flick back while it is. */
-	const bool on = output.intentKnown ? output.wantEnabled : dest->enabled;
-	if (!on)
-		return state("stopped");
-	if (!relayStreaming())
-		return state("waiting", text("Aitum.Waiting"));
-
-	for (const DsrDestStatus &leg : status->destinations()) {
-		if (leg.destinationId != destId)
-			continue;
-		if (leg.state == QLatin1String("live"))
-			return state("live");
-		if (leg.state == QLatin1String("rejected") || leg.state == QLatin1String("ended"))
-			return state("error", refusalText(leg.lastError));
-		break;
-	}
-	return state("connecting");
-}
-
 void AitumBridge::recompute()
 {
 	Snapshot next;
@@ -461,6 +429,7 @@ void AitumBridge::recompute()
 	next.notice = text("Aitum.Notice");
 	next.scope = currentScope;
 	next.routed = routed;
+	next.purchase = auth->signedIn() && purchase;
 	next.page = auth->webUrl(QStringLiteral("/account"));
 	next.rows = buildRows(next.mobileCanvas);
 	for (auto it = outputs.constBegin(); it != outputs.constEnd(); ++it)

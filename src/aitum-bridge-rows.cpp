@@ -18,10 +18,10 @@ You should have received a copy of the GNU General Public License along
 with this program. If not, see <https://www.gnu.org/licenses/>
 */
 
-/* The rows Stream Suite shows under its built-in stream: every destination
- * on this account that did not come from one of its own outputs, what each
- * is doing, and a switch that turns it on or off. The built-in stream is the
- * one upload the relay takes, so these are where it goes. */
+/* State for Stream Suite's rows: its own outputs sent through the relay and,
+ * under its built-in stream, the account's other destinations with what each
+ * is doing and an on/off switch. The built-in stream is the single upload the
+ * relay takes, so those destinations are where it ends up. */
 
 #include "aitum-bridge.hpp"
 
@@ -33,6 +33,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "relay-auth.hpp"
 #include "relay-destinations.hpp"
+#include "relay-output.h"
 #include "relay-status.hpp"
 #include "ui/dsr-platform-mark.hpp"
 #include "ui/dsr-ui-common.hpp"
@@ -49,6 +50,11 @@ QPair<QString, QString> state(const char *name, const QString &detail = QString(
 	return qMakePair(QString::fromLatin1(name), detail);
 }
 
+bool relayStreaming()
+{
+	return obs_frontend_streaming_active() && dsr_route_is_relay();
+}
+
 } // namespace
 
 /* Why the relay is not carrying a destination, in the words the DualStream
@@ -57,6 +63,51 @@ QString AitumBridge::refusalText(const QString &code)
 {
 	const QString words = dsrDestRefusalText(code);
 	return words.isEmpty() ? text("Aitum.Rejected") : words;
+}
+
+QPair<QString, QString> AitumBridge::stateOf(const QString &id) const
+{
+	const Output output = outputs.value(id);
+	if (!output.relay)
+		return state("off");
+	if (canvasRole(output.canvas).isEmpty())
+		return state("unsupported", text("Aitum.CanvasUnsupported"));
+	if (!auth->signedIn())
+		return state("unavailable", text("Aitum.SignIn"));
+	if (!ready)
+		return state("unavailable", reason);
+	if (failures.contains(id))
+		return state("error", failures.value(id));
+
+	const QString destId = links.value(id);
+	const DsrDestination *dest = nullptr;
+	for (const DsrDestination &candidate : destinations->list()) {
+		if (candidate.id == destId) {
+			dest = &candidate;
+			break;
+		}
+	}
+	if (destId.isEmpty() || !dest)
+		return state("pending");
+
+	/* What was pressed stands over what the list says until the list has
+	 * been read again, so the button does not flick back while it is. */
+	const bool on = output.intentKnown ? output.wantEnabled : dest->enabled;
+	if (!on)
+		return state("stopped");
+	if (!relayStreaming())
+		return state("waiting", text("Aitum.Waiting"));
+
+	for (const DsrDestStatus &leg : status->destinations()) {
+		if (leg.destinationId != destId)
+			continue;
+		if (leg.state == QLatin1String("live"))
+			return state("live");
+		if (leg.state == QLatin1String("rejected") || leg.state == QLatin1String("ended"))
+			return state("error", refusalText(leg.lastError));
+		break;
+	}
+	return state("connecting");
 }
 
 bool AitumBridge::Row::operator==(const Row &other) const

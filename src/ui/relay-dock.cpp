@@ -117,7 +117,8 @@ void RelayDock::refreshUi()
 	const char *whyNot = state == State::Lapsed ? "Aitum.Lapsed"
 			     : state == State::Offline ? "Aitum.Offline"
 						       : "Aitum.SignIn";
-	aitumBridge->setReady(canRelay, canRelay ? QString() : dsrText(whyNot), dsr_route_is_relay());
+	aitumBridge->setReady(canRelay, canRelay ? QString() : dsrText(whyNot), dsr_route_is_relay(),
+			      state == State::Lapsed);
 
 	/* What the next stream's output must carry. Read by the relay service
 	 * when OBS sets the stream up, before any output exists. */

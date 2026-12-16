@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.10
+
+### Premium
+
+- Get Premium now opens a window in OBS with the plans and prices. Pick one
+  and Stripe's payment page opens right there, so you never leave OBS to
+  pay. Once the payment goes through, the dock switches to the relay with no
+  restart. If OBS has no built-in browser, the page opens in your web
+  browser and the window checks the payment when you come back to OBS.
+- Aitum Stream Suite's Get Premium button opens the same window.
+
 ## 0.3.9
 
 ### Encoders

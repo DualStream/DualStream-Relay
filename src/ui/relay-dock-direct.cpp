@@ -20,17 +20,19 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 /* The single destination an account without a subscription can set up: one
  * RTMP server, carrying either the desktop or the mobile program. It is held
- * on this machine and the relay is not in the path, so there is nothing here
- * that reaches out to DualStream.
+ * on this machine and the relay is not in the path, so saving it sends
+ * nothing to DualStream.
  *
  * Once saved it collapses to a row like the ones the dock shows for relay
  * destinations, so the page settles into something read rather than something
- * half filled in. The pencil puts the form back. */
+ * half filled in. The pencil puts the form back.
+ *
+ * Below it, Get Premium opens the Premium window, the same one Stream Suite
+ * opens from its own button. */
 
 #include "relay-dock.hpp"
 
 #include <QComboBox>
-#include <QDesktopServices>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -45,6 +47,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "../vertical-canvas.hpp"
 #include "dsr-platform-mark.hpp"
 #include "dsr-ui-common.hpp"
+#include "premium-dialog.hpp"
 
 namespace {
 
@@ -90,8 +93,7 @@ void RelayDock::buildDirectPage()
 	QPushButton *upgrade = new QPushButton(dsrText("Direct.Upgrade"));
 	upgrade->setObjectName(QStringLiteral("primaryButton"));
 	upgrade->setCursor(Qt::PointingHandCursor);
-	connect(upgrade, &QPushButton::clicked, this,
-		[this]() { QDesktopServices::openUrl(QUrl(auth->webUrl(QStringLiteral("/dashboard")))); });
+	connect(upgrade, &QPushButton::clicked, this, &RelayDock::openPremium);
 	QHBoxLayout *upgradeRow = new QHBoxLayout;
 	upgradeRow->setContentsMargins(0, 0, 0, 0);
 	upgradeRow->addWidget(upgrade);
@@ -329,4 +331,32 @@ void RelayDock::applyDirectDestination()
 		return;
 
 	dsr_route_apply(stored.url.toUtf8().constData(), stored.key.toUtf8().constData());
+}
+
+/* Not modal: paying takes a minute and OBS stays usable meanwhile. */
+void RelayDock::openPremium()
+{
+	if (premiumDialog) {
+		premiumDialog->raise();
+		premiumDialog->activateWindow();
+		return;
+	}
+	premiumDialog = new PremiumDialog(auth, this);
+	premiumDialog->setAttribute(Qt::WA_DeleteOnClose);
+	connect(premiumDialog, &PremiumDialog::purchased, this, &RelayDock::premiumPurchased);
+	premiumDialog->show();
+}
+
+/* The subscription exists by now. Fetching the ingest target is what moves
+ * the dock onto the relay, since only a paid account gets one. The
+ * destination list and status are refreshed too, as what they can show has
+ * changed. */
+void RelayDock::premiumPurchased()
+{
+	fetchIngestTarget([this](bool ok) {
+		if (ok)
+			repairStreamKey();
+	});
+	destinations->refresh();
+	status->pollNow();
 }
