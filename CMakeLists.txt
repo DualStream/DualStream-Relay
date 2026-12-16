@@ -94,6 +94,7 @@ target_sources(
     src/vertical-audio.cpp
     src/relay-audio-buses.cpp
     src/relay-auth.cpp
+    src/relay-checkout.cpp
     src/relay-destinations.cpp
     src/relay-direct.cpp
     src/relay-http.cpp
@@ -134,6 +135,8 @@ target_sources(
     src/ui/destination-dialog.cpp
     src/ui/destination-dialog-add.cpp
     src/ui/destination-dialog-youtube.cpp
+    src/ui/premium-dialog.cpp
+    src/ui/premium-browser.cpp
     src/ui/settings-dialog.cpp
     src/ui/settings-slate.cpp
     src/ui/settings-accounts.cpp

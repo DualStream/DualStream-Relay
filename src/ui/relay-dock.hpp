@@ -22,6 +22,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <QDateTime>
 #include <QHash>
+#include <QPointer>
 #include <QStringList>
 #include <QWidget>
 
@@ -51,6 +52,7 @@ class QVBoxLayout;
  * what the relay is doing, and ends the session cleanly when OBS stops. It
  * never carries video and never adds a second start control. */
 class AitumBridge;
+class PremiumDialog;
 
 class RelayDock : public QWidget {
 	Q_OBJECT
@@ -121,6 +123,10 @@ private:
 	void restoreRoute();
 	void openSettings();
 	void openAddDialog();
+	/* In relay-dock-direct.cpp: opens the Premium window from the dock or
+	 * from Stream Suite through the bridge, one window at a time. */
+	void openPremium();
+	void premiumPurchased();
 	void firstRunShow();
 	bool keyMismatch() const;
 	/* Whether the cached ingest target belongs to the account signed in
@@ -196,6 +202,7 @@ private:
 	RelayDestinations *destinations;
 	RelayStatus *status;
 	AitumBridge *aitumBridge = nullptr;
+	QPointer<PremiumDialog> premiumDialog;
 
 	/* header */
 	QLabel *statusPill;
