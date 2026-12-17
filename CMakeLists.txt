@@ -90,6 +90,7 @@ target_sources(
     src/encoder-choice.cpp
     src/ladder-state.cpp
     src/ladder-plan.cpp
+    src/ladder-plan-spec.cpp
     src/ladder-prepare.cpp
     src/vertical-audio.cpp
     src/relay-audio-buses.cpp
@@ -102,6 +103,7 @@ target_sources(
     src/relay-secrets.cpp
     src/relay-slate.cpp
     src/relay-status.cpp
+    src/twitch-test.cpp
     src/vertical-canvas.cpp
     src/vertical-canvas-aitum.cpp
     src/vertical-layout.cpp

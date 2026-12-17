@@ -43,6 +43,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "encoder-choice.hpp"
 #include "relay-http.hpp"
 #include "relay-limits.h"
+#include "twitch-test.h"
 #include "vertical-canvas.hpp"
 
 namespace {
@@ -59,14 +60,7 @@ const int kMaxVideoTracks = 8;
  * so the two travel together or neither does. */
 const int kSizedVideoTracks = 4;
 
-struct CanvasSpec {
-	uint32_t width;
-	uint32_t height;
-	uint32_t fpsNum;
-	uint32_t fpsDen;
-};
-
-bool mainCanvas(CanvasSpec &out)
+bool mainCanvas(DsrCanvasSpec &out)
 {
 	struct obs_video_info ovi;
 	if (!obs_get_video_info(&ovi))
@@ -75,7 +69,7 @@ bool mainCanvas(CanvasSpec &out)
 	return true;
 }
 
-bool portraitCanvas(CanvasSpec &out)
+bool portraitCanvas(DsrCanvasSpec &out)
 {
 	VerticalCanvas *vertical = VerticalCanvas::instance();
 	if (!vertical)
@@ -93,7 +87,7 @@ bool portraitCanvas(CanvasSpec &out)
 	return true;
 }
 
-QJsonObject canvasJson(const CanvasSpec &canvas)
+QJsonObject canvasJson(const DsrCanvasSpec &canvas)
 {
 	QJsonObject object;
 	object.insert(QStringLiteral("width"), (int)canvas.width);
@@ -106,6 +100,13 @@ QJsonObject canvasJson(const CanvasSpec &canvas)
 QString text(const char *key)
 {
 	return QString::fromUtf8(obs_module_text(key));
+}
+
+/* A rung as the streamer reads it, "1080x1920 at 60 fps". */
+QString quality(const struct dsr_ladder_rendition &rung)
+{
+	const double fps = rung.fps_den ? (double)rung.fps_num / (double)rung.fps_den : 0.0;
+	return text("Ladder.Quality").arg(rung.width).arg(rung.height).arg(fps, 0, 'g', 4);
 }
 
 /* How one answer from the website ended. */
@@ -152,10 +153,8 @@ bool readRendition(const QJsonObject &row, bool havePortrait, bool hevcAvailable
 		out.fps_den = 1;
 	if (out.keyint_sec <= 0)
 		out.keyint_sec = 2;
-	if (hevc && !hevcAvailable && unencodable.isEmpty()) {
-		const double fps = (double)out.fps_num / (double)out.fps_den;
-		unencodable = QStringLiteral("%1x%2 at %3 fps").arg(out.width).arg(out.height).arg(fps, 0, 'g', 4);
-	}
+	if (hevc && !hevcAvailable && unencodable.isEmpty())
+		unencodable = quality(out);
 	return true;
 }
 
@@ -167,7 +166,8 @@ Answer ask(const QJsonArray &canvases, bool havePortrait, bool hevcAvailable, in
 	QJsonObject body;
 	body.insert(QStringLiteral("canvases"), canvases);
 	body.insert(QStringLiteral("vodTrackAudio"), false);
-	body.insert(QStringLiteral("testMode"), false);
+	/* The relay refuses a ladder asked for under the other setting. */
+	body.insert(QStringLiteral("testMode"), dsr_twitch_test_on_air());
 	body.insert(QStringLiteral("hevc"), hevcAvailable);
 	body.insert(QStringLiteral("maxVideoTracks"), maxAggregateKbps > 0 ? kSizedVideoTracks : kMaxVideoTracks);
 	if (maxAggregateKbps > 0)
@@ -239,7 +239,7 @@ Answer ask(const QJsonArray &canvases, bool havePortrait, bool hevcAvailable, in
  *
  * A lone rung has to be taller than that picture rather than equal to it,
  * since at the same size it is the same stream sent the long way round. */
-bool ladderBeatsPlainPicture(const struct dsr_ladder_spec &ladder, const CanvasSpec &main)
+bool ladderBeatsPlainPicture(const struct dsr_ladder_spec &ladder, const DsrCanvasSpec &main)
 {
 	const struct dsr_canvas_limits &limits = dsr_limits_get()->landscape;
 	const uint32_t canvasShort = main.width < main.height ? main.width : main.height;
@@ -249,6 +249,9 @@ bool ladderBeatsPlainPicture(const struct dsr_ladder_spec &ladder, const CanvasS
 
 	for (size_t i = 0; i < ladder.count; i++) {
 		const struct dsr_ladder_rendition &rung = ladder.renditions[i];
+		/* Only the desktop picture's own rungs stand in for it. */
+		if (rung.canvas_index != 0)
+			continue;
 		const uint32_t shortSide = rung.width < rung.height ? rung.width : rung.height;
 		const double fps = rung.fps_den ? (double)rung.fps_num / (double)rung.fps_den : 0.0;
 		const bool tallEnough = ladder.count == 1 ? shortSide > plainShort : shortSide >= plainShort;
@@ -258,13 +261,38 @@ bool ladderBeatsPlainPicture(const struct dsr_ladder_spec &ladder, const CanvasS
 	return false;
 }
 
+/* A ladder asked for on the desktop canvas alone, with every rung placed on
+ * a canvas it can be made from. Twitch can dictate a quality turned the
+ * other way from that canvas, a vertical one on a landscape canvas. It is
+ * made from the Mobile canvas, as the desktop app makes it, rather than
+ * squeezed out of the desktop picture, and a ladder with one that no Mobile
+ * canvas here can provide is not one this stream can send. */
+Answer placed(const Answer &answer, const DsrCanvasSpec &main, const DsrCanvasSpec *portrait,
+	      struct dsr_ladder_spec *out)
+{
+	if (answer.kind != Asked::Ready)
+		return answer;
+	size_t blocked = 0;
+	const DsrAcrossFit across = dsrLadderPlaceAcross(*out, main, portrait, blocked);
+	if (across == DsrAcrossFit::Placed)
+		return answer;
+	const bool noMobile = across == DsrAcrossFit::NoMobile;
+	const QString rung = quality(out->renditions[blocked]);
+	obs_log(LOG_INFO, "Twitch's desktop canvas ladder asks for %s, which %s", rung.toUtf8().constData(),
+		noMobile ? "needs a Mobile canvas of its shape and none is open"
+			 : "the Mobile canvas cannot provide at its frame rate");
+	const QString detail = text(noMobile ? "Ladder.NeedsMobile" : "Ladder.MobileRate").arg(rung);
+	memset(out, 0, sizeof(*out));
+	return {Asked::Failed, detail, answer.stored};
+}
+
 /* Twitch's own ladder for the desktop canvas alone, in whatever codec Twitch
  * names it. The mobile picture is what draws an HEVC rung, so a desktop
  * canvas asked for on its own comes back in H.264 on most machines, and that
  * ladder is worth having: without one Twitch shows the contribution as the
  * only quality it has. */
-Answer desktopLadder(const CanvasSpec &main, bool hevcAvailable, const volatile bool *abort_flag,
-		     struct dsr_ladder_spec *out)
+Answer desktopLadder(const DsrCanvasSpec &main, const DsrCanvasSpec *portrait, bool hevcAvailable,
+		     const volatile bool *abort_flag, struct dsr_ladder_spec *out)
 {
 	memset(out, 0, sizeof(*out));
 	/* Twitch takes whole-number frame rates only, and the relay refuses a
@@ -279,7 +307,8 @@ Answer desktopLadder(const CanvasSpec &main, bool hevcAvailable, const volatile 
 	/* Held to the rate this contribution already carries. Twitch fixes every
 	 * rung for the session, so a ladder asked for without a figure is one
 	 * the link may never have been able to send. */
-	return ask(canvases, false, hevcAvailable, dsr_ladder_uplink_kbps(), abort_flag, out);
+	return placed(ask(canvases, false, hevcAvailable, dsr_ladder_uplink_kbps(), abort_flag, out), main, portrait,
+		      out);
 }
 
 } // namespace
@@ -288,30 +317,20 @@ Answer desktopLadder(const CanvasSpec &main, bool hevcAvailable, const volatile 
  * once, so the relay builds the session around what actually arrives. */
 void dsr_ladder_discard(const volatile bool *abort_flag)
 {
-	QByteArray base;
-	QByteArray auth;
-	dsrLadderAuth(base, auth);
-	if (base.isEmpty() || auth.isEmpty())
-		return;
-	const DsrHttpReply reply = dsrHttpRequestSync("DELETE", base + kPreparePath, QByteArray(), false, auth,
-						      [abort_flag]() { return abort_flag && *abort_flag; });
-	if (!reply.transportOk || reply.status < 200 || reply.status >= 300) {
-		obs_log(LOG_WARNING, "dual format configuration could not be taken down (%d)", reply.status);
-		return;
-	}
-	dsrLadderSetPreparedPending(false);
+	if (dsrLadderTakeDown(kPreparePath, "dual format configuration", abort_flag))
+		dsrLadderSetPreparedPending(false);
 }
 
 enum dsr_ladder_outcome dsr_ladder_prepare(struct dsr_ladder_spec *out, const volatile bool *abort_flag)
 {
 	memset(out, 0, sizeof(*out));
 
-	CanvasSpec main;
+	DsrCanvasSpec main;
 	if (!mainCanvas(main)) {
 		dsrLadderSetNote(text("Ladder.Fallback").arg(text("Ladder.NoVideo")));
 		return DSR_LADDER_NONE;
 	}
-	CanvasSpec portrait;
+	DsrCanvasSpec portrait;
 	const bool havePortrait = portraitCanvas(portrait);
 
 	const bool hevcAvailable = dsrPickHevcEncoderId() != nullptr;
@@ -335,7 +354,8 @@ enum dsr_ladder_outcome dsr_ladder_prepare(struct dsr_ladder_spec *out, const vo
 		struct dsr_ladder_spec ladder = {};
 		Answer answer{Asked::Failed, QString(), false};
 		if (twitch != DSR_TWITCH_DESKTOP_NONE) {
-			answer = desktopLadder(main, hevcAvailable, abort_flag, &ladder);
+			answer = desktopLadder(main, havePortrait ? &portrait : nullptr, hevcAvailable, abort_flag,
+					       &ladder);
 			if (answer.stored)
 				dsrLadderSetPreparedPending(true);
 			if (abort_flag && *abort_flag) {
@@ -390,6 +410,12 @@ enum dsr_ladder_outcome dsr_ladder_prepare(struct dsr_ladder_spec *out, const vo
 	if (havePortrait)
 		canvases.append(canvasJson(portrait));
 
+	/* A plan this plugin stored for an earlier go-live would be the layout
+	 * the relay builds this session around, in place of the ladder, and
+	 * the dock leaves plans alone whenever the canvas wants one. */
+	if (dsr_ladder_plans_wanted())
+		dsrLadderTakeDownPlan(abort_flag);
+
 	/* A configuration the website kept is pending from the moment it
 	 * exists, whatever becomes of this start: the dock takes it down when
 	 * the stream stops if nothing here does first. */
@@ -412,14 +438,21 @@ enum dsr_ladder_outcome dsr_ladder_prepare(struct dsr_ladder_spec *out, const vo
 		const QString cannot = text("Ladder.CannotEncode").arg(answer.detail);
 		QJsonArray desktopOnly;
 		desktopOnly.append(canvasJson(main));
-		const Answer again = ask(desktopOnly, false, hevcAvailable, 0, abort_flag, out);
+		const Answer again =
+			placed(ask(desktopOnly, false, hevcAvailable, 0, abort_flag, out), main, &portrait, out);
 		stored = stored || again.stored;
 		if (stored)
 			dsrLadderSetPreparedPending(true);
 		if (abort_flag && *abort_flag)
 			return DSR_LADDER_ABORTED;
 		if (again.kind == Asked::Ready) {
-			dsrLadderSetNote(text("Ladder.FallbackMobile").arg(cannot));
+			/* A vertical quality Twitch gave in H.264 instead still
+			 * carries the mobile picture. */
+			bool mobileCarried = false;
+			for (size_t i = 0; i < out->count; i++)
+				mobileCarried = mobileCarried || out->renditions[i].canvas_index == 1;
+			if (!mobileCarried)
+				dsrLadderSetNote(text("Ladder.FallbackMobile").arg(cannot));
 			obs_log(LOG_INFO, "dual format ladder prepared for the desktop canvas only: %zu renditions",
 				out->count);
 			return DSR_LADDER_DESKTOP_ONLY;

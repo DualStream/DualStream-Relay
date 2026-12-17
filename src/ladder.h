@@ -159,6 +159,13 @@ enum dsr_ladder_outcome dsr_ladder_prepare(struct dsr_ladder_spec *out, const vo
  * send the ladder after all. Blocking, abortable like the prepare. */
 void dsr_ladder_discard(const volatile bool *abort_flag);
 
+/* Take down everything a prepare may have left on file, this plugin's
+ * contribution plan as well as the configuration, because the session goes
+ * out as one plain picture after all. Blocking, abortable like the prepare,
+ * and done before the stream connects so the relay never builds the
+ * session around renditions that will not arrive. */
+void dsr_ladder_withdraw(const volatile bool *abort_flag);
+
 /* The note the last prepare left for this session, empty when there is
  * none. Cleared when a session begins. */
 size_t dsr_ladder_note(char *buf, size_t len);

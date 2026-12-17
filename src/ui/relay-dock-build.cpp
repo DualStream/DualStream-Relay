@@ -24,6 +24,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -31,6 +32,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include "../aitum-bridge.hpp"
@@ -46,6 +48,20 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	status = new RelayStatus(auth, this);
 	aitumBridge = new AitumBridge(auth, destinations, status, this);
 	connect(aitumBridge, &AitumBridge::purchaseRequested, this, &RelayDock::openPremium);
+	connect(aitumBridge, &AitumBridge::routeRequested, this, &RelayDock::routeToRelay);
+	/* The dock's own sign-in, or the page of one already waiting brought
+	 * back up, since closing it in the browser leaves nothing else to
+	 * reopen it from. */
+	connect(aitumBridge, &AitumBridge::signInRequested, this, [this]() {
+		if (auth->signedIn())
+			return;
+		if (auth->pairing()) {
+			QDesktopServices::openUrl(QUrl(auth->pairingUrl()));
+			return;
+		}
+		pairingError.clear();
+		auth->startPairing();
+	});
 
 	QVBoxLayout *root = new QVBoxLayout(this);
 	root->setContentsMargins(12, 12, 12, 12);

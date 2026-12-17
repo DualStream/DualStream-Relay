@@ -36,6 +36,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <obs-module.h>
 
 #include "../relay-secrets.hpp"
+#include "../twitch-test.h"
 #include "dsr-platform-mark.hpp"
 #include "dsr-ui-common.hpp"
 #include "dsr-widgets.hpp"
@@ -274,6 +275,19 @@ QWidget *RelayDock::makeRow(const DsrDestination &dest, const DsrDestStatus *liv
 	menuButton->setMenu(menu);
 	lineLayout->addWidget(menuButton);
 	outer->addWidget(line);
+
+	/* A Twitch channel in Test Mode says so on its row, so a test is never
+	 * mistaken for being live: on air, only one the stream set it on, since
+	 * a channel added since goes live; otherwise the setting the next
+	 * stream takes. */
+	const bool onAir = live && !live->state.isEmpty();
+	if (dest.enabled && dest.type == QLatin1String("oauth") && dest.platform == QLatin1String("twitch") &&
+	    (onAir ? dsr_twitch_test_carries(dest.id.toUtf8().constData()) : dsr_twitch_test_wanted())) {
+		QLabel *test = new QLabel(dsrText(onAir ? "Destinations.TwitchTestOnAir" : "Destinations.TwitchTest"));
+		test->setObjectName(QStringLiteral("destNote"));
+		test->setWordWrap(true);
+		outer->addWidget(test);
+	}
 
 	/* What the relay has to say under the row: why it is not carrying this
 	 * destination, in red, or, on one that is running, why the picture

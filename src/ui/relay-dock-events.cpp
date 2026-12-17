@@ -23,6 +23,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "relay-dock.hpp"
 
+#include <cstring>
+
 #include <QEventLoop>
 #include <QMetaObject>
 #include <QMouseEvent>
@@ -34,6 +36,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "../ladder.h"
 #include "../relay-output.h"
 #include "../relay-profile.h"
+#include "../twitch-test.h"
 #include "../vertical-canvas.hpp"
 #ifdef DSR_LADDER_OUTPUT
 #include "../uplink-session.h"
@@ -57,6 +60,18 @@ void RelayDock::discardStalePlan()
 	if (!dsr_ladder_plans_allowed() || dsr_ladder_plans_wanted())
 		return;
 	auth->del(QStringLiteral("/api/relay/program/prepare"), [](const DsrApiResult &) {});
+}
+
+/* Twitch Test Mode is put on the channels by the relay output, before it
+ * connects. A stream OBS sends on its own output, as the RTMPS route does,
+ * never gets that far and would go live. */
+static bool twitchTestCarried()
+{
+	if (!dsr_twitch_test_wanted())
+		return true;
+	obs_service_t *service = obs_frontend_get_streaming_service();
+	const char *type = service ? obs_service_get_preferred_output_type(service) : nullptr;
+	return type && strcmp(type, DSR_LADDER_OUTPUT_ID) == 0;
 }
 
 void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
@@ -117,9 +132,15 @@ void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
 		 * account is left alone, so an unreachable API never costs a
 		 * stream; a key fetched for someone else is refused. */
 		const bool otherAccount = !targetAccount.isEmpty() && targetAccount != auth->email();
-		if (auth->signedIn() && dsr_route_is_relay() && (otherAccount || keyMismatch())) {
-			startRefusal = dsrText("Warning.IngestNotThisAccount");
-			obs_log(LOG_WARNING, "refusing to start: the stream key is not this account's relay ingest");
+		const bool relayStart = auth->signedIn() && dsr_route_is_relay();
+		const bool wrongKey = relayStart && (otherAccount || keyMismatch());
+		/* Signed out or not: a stream to the relay on a route that
+		 * cannot set Test Mode would go live. */
+		if (wrongKey || (dsr_route_is_relay() && !twitchTestCarried())) {
+			startRefusal = dsrText(wrongKey ? "Warning.IngestNotThisAccount" : "Warning.TwitchTestRoute");
+			obs_log(LOG_WARNING, "refusing to start: %s",
+				wrongKey ? "the stream key is not this account's relay ingest"
+					 : "Twitch Test Mode cannot be applied on the RTMPS route");
 			QMetaObject::invokeMethod(
 				this,
 				[]() {

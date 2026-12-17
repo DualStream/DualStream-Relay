@@ -73,9 +73,10 @@ QPair<QString, QString> state(const char *name, const QString &detail = QString(
 
 bool AitumBridge::Snapshot::operator==(const Snapshot &other) const
 {
-	return ready == other.ready && routed == other.routed && purchase == other.purchase && reason == other.reason &&
-	       mobileCanvas == other.mobileCanvas && notice == other.notice && scope == other.scope &&
-	       page == other.page && states == other.states && rows == other.rows;
+	return ready == other.ready && routed == other.routed && purchase == other.purchase && signIn == other.signIn &&
+	       route == other.route && reason == other.reason && mobileCanvas == other.mobileCanvas &&
+	       notice == other.notice && scope == other.scope && page == other.page && states == other.states &&
+	       rows == other.rows;
 }
 
 /* A newline cannot be part of an OBS profile name or a Stream Suite output
@@ -104,7 +105,8 @@ AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, Relay
 			proc_handler_add(ph,
 					 "void dualstream_relay_status(out bool ready, out string reason, "
 					 "out string mobile_canvas, out string notice, out bool routed, "
-					 "out string icon, out string page, out bool purchase)",
+					 "out string icon, out string page, out bool purchase, out bool sign_in, "
+					 "out bool route)",
 					 onStatus, nullptr);
 			proc_handler_add(ph, "void dualstream_relay_destinations(out ptr destinations)",
 					 onDestinations, nullptr);
@@ -123,6 +125,8 @@ AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, Relay
 					 "out string detail)",
 					 onOutputState, nullptr);
 			proc_handler_add(ph, "void dualstream_relay_purchase(out bool opened)", onPurchase, nullptr);
+			proc_handler_add(ph, "void dualstream_relay_sign_in(out bool opened)", onSignIn, nullptr);
+			proc_handler_add(ph, "void dualstream_relay_route(out bool routed)", onRoute, nullptr);
 			signal_handler_add(obs_get_signal_handler(), "void dualstream_relay_changed()");
 			procsAdded = true;
 		}
@@ -200,6 +204,8 @@ void AitumBridge::onStatus(void *, calldata_t *cd)
 	calldata_set_bool(cd, "routed", snap.routed);
 	calldata_set_string(cd, "page", snap.page.toUtf8().constData());
 	calldata_set_bool(cd, "purchase", snap.purchase);
+	calldata_set_bool(cd, "sign_in", snap.signIn);
+	calldata_set_bool(cd, "route", snap.route);
 
 	/* Our mark for the row the relay takes over, as a file path so Stream
 	 * Suite never has to carry our artwork. */
@@ -345,20 +351,36 @@ void AitumBridge::onSetDestination(void *, calldata_t *cd)
 	calldata_set_bool(cd, "success", accepted);
 }
 
-/* Called from Stream Suite on the UI thread. The window opens on the next
- * pass of the event loop, not inside Stream Suite's click handler. */
-void AitumBridge::onPurchase(void *, calldata_t *cd)
+/* A button Stream Suite shows while the status offers it. Called from Stream
+ * Suite on the UI thread; what it opens opens on the next pass of the event
+ * loop, not inside Stream Suite's click handler. */
+void AitumBridge::offer(calldata_t *cd, const char *answer, bool Snapshot::*offered, void (AitumBridge::*request)())
 {
 	const QMutexLocker lock(&bridgeMutex);
 	AitumBridge *self = liveBridge;
-	bool opened = false;
+	bool accepted = false;
 	if (self) {
 		const QMutexLocker inner(&self->snapshotMutex);
-		opened = self->snapshot.purchase;
+		accepted = self->snapshot.*offered;
 	}
-	if (opened)
-		QMetaObject::invokeMethod(self, &AitumBridge::purchaseRequested, Qt::QueuedConnection);
-	calldata_set_bool(cd, "opened", opened);
+	if (accepted)
+		QMetaObject::invokeMethod(self, request, Qt::QueuedConnection);
+	calldata_set_bool(cd, answer, accepted);
+}
+
+void AitumBridge::onPurchase(void *, calldata_t *cd)
+{
+	offer(cd, "opened", &Snapshot::purchase, &AitumBridge::purchaseRequested);
+}
+
+void AitumBridge::onSignIn(void *, calldata_t *cd)
+{
+	offer(cd, "opened", &Snapshot::signIn, &AitumBridge::signInRequested);
+}
+
+void AitumBridge::onRoute(void *, calldata_t *cd)
+{
+	offer(cd, "routed", &Snapshot::route, &AitumBridge::routeRequested);
 }
 
 void AitumBridge::takeOutputs(const QString &scope, const QHash<QString, Output> &incoming)
@@ -430,6 +452,10 @@ void AitumBridge::recompute()
 	next.scope = currentScope;
 	next.routed = routed;
 	next.purchase = auth->signedIn() && purchase;
+	next.signIn = !auth->signedIn();
+	/* The dock refuses to change the route once a stream is under way, so
+	 * it is not offered then; the streaming events below recompute this. */
+	next.route = next.ready && !routed && !obs_frontend_streaming_active();
 	next.page = auth->webUrl(QStringLiteral("/account"));
 	next.rows = buildRows(next.mobileCanvas);
 	for (auto it = outputs.constBegin(); it != outputs.constEnd(); ++it)

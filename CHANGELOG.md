@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.11
+
+### Twitch
+
+- Twitch Test Mode: a switch in the DualStream settings sends your Twitch
+  stream to Twitch Inspector instead of going live, so you can try a setup
+  out first. It covers every Twitch channel you have connected when the
+  stream starts, and each one it covers says so on its row in the dock. It
+  turns itself off when OBS closes. If Test Mode cannot be turned on for
+  your channels, the stream does not start rather than go out live.
+- When Twitch asks for a vertical quality in its ladder, it is now made from
+  your Mobile canvas instead of squeezed out of your desktop picture. With
+  no Mobile canvas open, the dock says so and Twitch gets your stream as one
+  picture.
+
+### Aitum Stream Suite
+
+- Sign in to DualStream from Stream Suite. While you are signed out, Stream
+  Suite can open the same sign-in the DualStream dock uses.
+- Route OBS to the relay from Stream Suite, with the same encoder questions
+  the dock asks. It is offered while OBS is not streaming.
+- An output sent through the relay now says OBS is not streaming to the
+  relay when that is why it cannot go live, instead of saying it goes live
+  when OBS starts streaming.
+
+### Fixed
+
+- A Twitch destination could show as rejected, saying nothing being sent
+  fits it, when Twitch asked for a single quality. That quality is now sent.
+- A stream that goes out as one picture no longer leaves a layout behind
+  from an earlier start, which could make the relay wait for qualities that
+  never arrived and turn destinations away.
+
 ## 0.3.10
 
 ### Premium

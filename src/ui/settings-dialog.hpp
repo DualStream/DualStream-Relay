@@ -67,6 +67,7 @@ private:
 	void removeSlate();
 
 	void buildVerticalCard(QVBoxLayout *root);
+	void buildTwitchTestCard(QVBoxLayout *root);
 	void buildDiagnosticsCard(QVBoxLayout *root);
 
 	void refreshTarget();

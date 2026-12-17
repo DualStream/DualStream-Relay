@@ -95,6 +95,8 @@ QPair<QString, QString> AitumBridge::stateOf(const QString &id) const
 	const bool on = output.intentKnown ? output.wantEnabled : dest->enabled;
 	if (!on)
 		return state("stopped");
+	if (!routed)
+		return state("waiting", text("Aitum.NotRouted"));
 	if (!relayStreaming())
 		return state("waiting", text("Aitum.Waiting"));
 
