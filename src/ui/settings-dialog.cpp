@@ -35,12 +35,14 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <obs.h>
 #include <plugin-support.h>
 
 #include "../relay-output.h"
 #include "../relay-slate.hpp"
+#include "../twitch-test.h"
 #include "../vertical-canvas.hpp"
 #include "dsr-ui-common.hpp"
 #include "vertical-common.hpp"
@@ -99,6 +101,7 @@ SettingsDialog::SettingsDialog(RelayAuth *auth, RelayStatus *status, QWidget *pa
 	buildSlateCard(root);
 	if (VerticalCanvas::instance())
 		buildVerticalCard(root);
+	buildTwitchTestCard(root);
 	buildDiagnosticsCard(root);
 	root->addStretch();
 
@@ -230,6 +233,20 @@ void SettingsDialog::buildVerticalCard(QVBoxLayout *root)
 	body->addWidget(dsrMakeNote(vertical->deferring()
 					    ? dsrText("Settings.VerticalAitum").arg(vertical->aitumCanvasName())
 					    : dsrText("Settings.VerticalNote")));
+}
+
+/* Held in place while a stream is on air or starting: that stream went out
+ * with the setting it started with, and the switch says so. */
+void SettingsDialog::buildTwitchTestCard(QVBoxLayout *root)
+{
+	QVBoxLayout *body = addCard(root, "Settings.TwitchTest");
+	QCheckBox *check = new QCheckBox(dsrText("Settings.TwitchTestToggle"));
+	const bool streaming = obs_frontend_streaming_active();
+	check->setChecked(streaming ? dsr_twitch_test_on_air() : dsr_twitch_test_wanted());
+	check->setEnabled(!streaming);
+	connect(check, &QCheckBox::toggled, this, [](bool on) { dsr_twitch_test_set_wanted(on); });
+	body->addWidget(check);
+	body->addWidget(dsrMakeNote(dsrText(streaming ? "Settings.TwitchTestLocked" : "Settings.TwitchTestNote")));
 }
 
 void SettingsDialog::buildDiagnosticsCard(QVBoxLayout *root)

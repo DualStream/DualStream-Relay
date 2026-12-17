@@ -49,13 +49,18 @@ struct DsrDestination;
  *   dualstream_relay_status(out bool ready, out string reason,
  *                           out string mobile_canvas, out string notice,
  *                           out bool routed, out string icon,
- *                           out string page, out bool purchase), routed
+ *                           out string page, out bool purchase,
+ *                           out bool sign_in, out bool route), routed
  *                           while OBS's own stream output points at the
  *                           relay; icon is the path of DualStream's mark and
  *                           page the address of the account's page on the
  *                           website, which Stream Suite shows as its
  *                           DualStream tab; purchase is true when the
- *                           account is signed in without a subscription
+ *                           account is signed in without a subscription;
+ *                           sign_in is true while no account is signed in;
+ *                           route is true when the account can relay, OBS's
+ *                           own stream output does not point at the relay
+ *                           yet, and no stream is under way
  *   dualstream_relay_sync_outputs(in string scope, in ptr outputs), an
  *                               obs_data_array_t of { id, server, key,
  *                               canvas }: every output in scope marked for
@@ -82,6 +87,17 @@ struct DsrDestination;
  *                             window, which takes payment through Stripe.
  *                             opened is false when status has purchase
  *                             false.
+ *   dualstream_relay_sign_in(out bool opened), starts the sign-in the
+ *                            DualStream dock offers: the browser opens on
+ *                            DualStream's page for this OBS, or opens on it
+ *                            again while that sign-in is still waiting.
+ *                            opened is false when status has sign_in false.
+ *   dualstream_relay_route(out bool routed), points OBS's own stream output
+ *                          at the relay, as the dock's Route button does,
+ *                          with the same questions about encoder settings.
+ *                          routed is true when that was started, and status
+ *                          reports routed once it is done; false when status
+ *                          has route false.
  *   signal dualstream_relay_changed(), raised when any of the above would
  *   answer differently
  *
@@ -105,6 +121,10 @@ signals:
 	/* Stream Suite's Get Premium button was pressed. The dock owns the
 	 * Premium window and opens it. */
 	void purchaseRequested();
+	/* Stream Suite's Sign in and Route buttons, for the dock to act on as
+	 * it does for its own. */
+	void signInRequested();
+	void routeRequested();
 
 private:
 	struct Output {
@@ -135,6 +155,8 @@ private:
 		bool ready = false;
 		bool routed = false;
 		bool purchase = false;
+		bool signIn = false;
+		bool route = false;
 		QVector<Row> rows;
 		QString reason;
 		QString mobileCanvas;
@@ -154,6 +176,9 @@ private:
 	static void onDestinations(void *data, calldata_t *cd);
 	static void onSetDestination(void *data, calldata_t *cd);
 	static void onPurchase(void *data, calldata_t *cd);
+	static void onSignIn(void *data, calldata_t *cd);
+	static void onRoute(void *data, calldata_t *cd);
+	static void offer(calldata_t *cd, const char *answer, bool Snapshot::*offered, void (AitumBridge::*request)());
 	static void onStartStop(calldata_t *cd, bool start);
 	static void onFrontendEvent(enum obs_frontend_event event, void *data);
 

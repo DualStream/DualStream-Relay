@@ -26,12 +26,14 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "ladder.h"
 #include "ladder-internal.hpp"
+#include "relay-http.hpp"
 #include "relay-limits.h"
 
 #include <cstring>
 #include <mutex>
 
 #include <obs-module.h>
+#include <plugin-support.h>
 
 namespace {
 
@@ -205,6 +207,22 @@ void dsrLadderAuth(QByteArray &base, QByteArray &token)
 	const std::lock_guard<std::mutex> lock(stateMutex);
 	base = apiBase;
 	token = bearer;
+}
+
+bool dsrLadderTakeDown(const char *path, const char *what, const volatile bool *abort_flag)
+{
+	QByteArray base;
+	QByteArray auth;
+	dsrLadderAuth(base, auth);
+	if (base.isEmpty() || auth.isEmpty())
+		return false;
+	const DsrHttpReply reply = dsrHttpRequestSync("DELETE", base + path, QByteArray(), false, auth,
+						      [abort_flag]() { return abort_flag && *abort_flag; });
+	if (!reply.transportOk || reply.status < 200 || reply.status >= 300) {
+		obs_log(LOG_WARNING, "%s could not be taken down (%d)", what, reply.status);
+		return false;
+	}
+	return true;
 }
 
 void dsrLadderSetNote(const QString &note)

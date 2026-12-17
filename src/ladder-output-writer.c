@@ -31,6 +31,32 @@ with this program. If not, see <https://www.gnu.org/licenses/>
  * clock reference that runs behind it never goes negative. */
 #define TIMESTAMP_BASE_90K 900000
 
+/* A copy of an encoder's packet, handed to the writer. The encoder never
+ * waits on the link: the writer drains the queue at whatever pace the link
+ * takes it. Nothing is queued once the session is over or before it began. */
+void dsr_ladder_queue_packet(struct dsr_ladder_output *o, const struct encoder_packet *packet)
+{
+	if (!o->active || o->stopping)
+		return;
+
+	struct dsr_queued_packet queued = {
+		.data = bmemdup(packet->data, packet->size),
+		.size = packet->size,
+		.pts = packet->pts,
+		.dts = packet->dts,
+		.timebase_num = packet->timebase_num,
+		.timebase_den = packet->timebase_den,
+		.track = packet->track_idx,
+		.video = packet->type == OBS_ENCODER_VIDEO,
+		.keyframe = packet->keyframe,
+	};
+
+	pthread_mutex_lock(&o->queue_mutex);
+	deque_push_back(&o->queue, &queued, sizeof(queued));
+	pthread_mutex_unlock(&o->queue_mutex);
+	os_sem_post(o->write_sem);
+}
+
 void dsr_ladder_free_queue(struct dsr_ladder_output *o)
 {
 	pthread_mutex_lock(&o->queue_mutex);

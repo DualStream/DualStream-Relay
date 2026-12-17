@@ -139,6 +139,7 @@ struct dsr_ladder_output {
 void *dsr_ladder_write_thread(void *data);
 bool dsr_ladder_sink_chunk(void *ctx, const uint8_t *chunk, size_t len);
 void dsr_ladder_free_queue(struct dsr_ladder_output *o);
+void dsr_ladder_queue_packet(struct dsr_ladder_output *o, const struct encoder_packet *packet);
 
 /* The upload budget, in ladder-output-uplink.c. Measure runs once per stream
  * session on the desktop output's start thread, before its ladder is asked

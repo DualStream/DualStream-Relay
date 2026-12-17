@@ -39,6 +39,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <util/platform.h>
 #include <plugin-support.h>
 
+#include "twitch-test.h"
+
 #define ERROR_LEN 256
 
 static const char *ladder_get_name(void *type_data)
@@ -227,7 +229,7 @@ static bool ensure_ladder(struct dsr_ladder_output *o, char *error, size_t error
 			 * than not at all, and says so. */
 			obs_log(LOG_WARNING, "dual format encoders unavailable, streaming plain: %s", error);
 			dsr_ladder_report_fallback(error);
-			dsr_ladder_discard(&o->abort_start);
+			dsr_ladder_withdraw(&o->abort_start);
 			o->spec.count = 0;
 		}
 	}
@@ -290,9 +292,14 @@ static void *start_thread(void *data)
 	char error[ERROR_LEN] = {0};
 
 	/* Measured first, so a ladder asked for below is sized to what the line
-	 * carries. The mobile output carries no ladder. */
+	 * carries. The mobile output carries no ladder, and joins a session the
+	 * main output has already opened. Twitch Test Mode is on the channels
+	 * before the main output connects, since the relay reads it as the
+	 * session starts, and the ladder is asked for to match it. */
 	dsr_ladder_uplink_measure(o);
-	if (o->leg == DSR_UPLINK_DESKTOP && !ensure_ladder(o, error, sizeof(error))) {
+	if (o->leg == DSR_UPLINK_DESKTOP &&
+	    (!dsr_twitch_test_apply(obs_output_reconnecting(o->output), &o->abort_start, error, sizeof(error)) ||
+	     !ensure_ladder(o, error, sizeof(error)))) {
 		fail_start(o, OBS_OUTPUT_ERROR, error);
 		return NULL;
 	}
@@ -426,25 +433,7 @@ static void ladder_encoded_packet(void *data, struct encoder_packet *packet)
 		release_transport(o);
 		return;
 	}
-	if (!o->active || o->stopping)
-		return;
-
-	struct dsr_queued_packet queued = {
-		.data = bmemdup(packet->data, packet->size),
-		.size = packet->size,
-		.pts = packet->pts,
-		.dts = packet->dts,
-		.timebase_num = packet->timebase_num,
-		.timebase_den = packet->timebase_den,
-		.track = packet->track_idx,
-		.video = packet->type == OBS_ENCODER_VIDEO,
-		.keyframe = packet->keyframe,
-	};
-
-	pthread_mutex_lock(&o->queue_mutex);
-	deque_push_back(&o->queue, &queued, sizeof(queued));
-	pthread_mutex_unlock(&o->queue_mutex);
-	os_sem_post(o->write_sem);
+	dsr_ladder_queue_packet(o, packet);
 }
 
 static uint64_t ladder_total_bytes(void *data)
