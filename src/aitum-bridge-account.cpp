@@ -70,6 +70,7 @@ void AitumBridge::addAccountProcs(proc_handler_t *ph)
 			 onAccount, nullptr);
 	proc_handler_add(ph, "void dualstream_relay_uplink_test(in int target_kbps, out bool started)", onUplinkTest,
 			 nullptr);
+	proc_handler_add(ph, "void dualstream_relay_uplink_stop()", onUplinkStop, nullptr);
 	proc_handler_add(ph, "void dualstream_relay_sign_out(out bool done)", onSignOut, nullptr);
 	proc_handler_add(ph, "void dualstream_relay_add_destination(out bool opened)", onAddDestination, nullptr);
 	proc_handler_add(ph, "void dualstream_relay_edit_destination(in string id, out bool opened)",
@@ -118,13 +119,18 @@ void AitumBridge::onUplinkTest(void *, calldata_t *cd)
 				const QMutexLocker inner(&self->snapshotMutex);
 				accepted = self->snapshot.account.uplinkState != QLatin1String("testing");
 			}
-			accepted = accepted && !obs_frontend_streaming_active() && !obs_frontend_recording_active();
+			accepted = accepted && !UplinkTest::lineInUse();
 			if (accepted)
 				QMetaObject::invokeMethod(
 					self, [self, target]() { self->uplink->start(target); }, Qt::QueuedConnection);
 		}
 	}
 	calldata_set_bool(cd, "started", accepted);
+}
+
+void AitumBridge::onUplinkStop(void *, calldata_t *)
+{
+	UplinkTest::stopForOutput();
 }
 
 bool AitumBridge::whenSignedIn(std::function<void(AitumBridge *)> act)

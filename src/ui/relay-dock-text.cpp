@@ -33,7 +33,7 @@ QString dsrRelayStyleSheet()
 	 * action per view, teal for ready and protected, live orange for live.
 	 * Only surfaces and accents are set; text and window colors inherit the
 	 * active OBS theme so the dock is native in all six. */
-	return dsrSharedStyleSheet() + QStringLiteral(R"(
+	QString sheet = dsrSharedStyleSheet() + QStringLiteral(R"(
 #timerLabel { color: palette(text); font-size: 12px; }
 
 #banner {
@@ -59,31 +59,6 @@ QString dsrRelayStyleSheet()
 /* The platform mark is painted, not styled: the artwork is a white
  * silhouette recolored per brand, which a style sheet cannot express. */
 
-#primaryButton {
-	background-color: #F3490E;
-	color: #FFFFFF;
-	border: none;
-	border-radius: 8px;
-	padding: 8px 16px;
-	font-weight: 500;
-	font-size: 13px;
-}
-#primaryButton:hover   { background-color: #FF5A1F; }
-#primaryButton:pressed { background-color: #D63F0C; }
-#primaryButton:disabled { background-color: rgba(243, 73, 14, 80); color: rgba(255, 255, 255, 120); }
-
-#secondaryButton {
-	background: rgba(255, 255, 255, 16);
-	color: palette(text);
-	border: none;
-	border-radius: 8px;
-	padding: 7px 14px;
-	font-weight: 500;
-	font-size: 12px;
-}
-#secondaryButton:hover   { background: rgba(255, 255, 255, 30); }
-#secondaryButton:pressed { background: rgba(255, 255, 255, 42); }
-
 #codeLabel { letter-spacing: 3px; font-weight: 700; }
 
 QScrollArea { background: transparent; }
@@ -94,4 +69,7 @@ QScrollBar::handle:vertical:hover { background: rgba(128, 128, 128, 130); }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 )");
+	if (dsrInStreamSuite())
+		sheet += dsrSuiteRelayStyleSheet();
+	return sheet;
 }

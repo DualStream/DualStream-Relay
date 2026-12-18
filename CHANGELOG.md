@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.3.12
+
+### Whatnot
+
+- Whatnot Show Tools: stream a Whatnot show from your Mobile canvas while
+  your main canvas and the relay carry on as they are. Turn the connection
+  on in the DualStream settings and save a password, then connect Show
+  Tools to it the way it connects to OBS. The show goes straight to
+  Whatnot, not through the relay.
+- Show Tools always uses the port OBS's own WebSocket server uses by
+  default, so only one of the two can be on. The settings card says so
+  when the port is taken.
+
+### Aitum Stream Suite
+
+- Inside Stream Suite the relay is Aitum Relay, powered by DualStream, in
+  every window that names it.
+- Sign in, or create an account, in a window inside OBS. Your browser is
+  still there if you would rather use it.
+- An account window shows your plan and when it renews, opens billing, and
+  signs you out.
+- Add, edit and remove destinations, and open the DualStream settings, from
+  Stream Suite's Outputs dock.
+- Test your upload from the Outputs dock, with no sign-in. A test takes
+  about seven seconds and sends under 8 MB. It never runs beside a stream
+  or a recording, and stops if you start one. A stream through the relay
+  takes a fresh reading each time it starts.
+- Signed in with destinations set up, OBS's stream goes to the relay on its
+  own when it was going nowhere yet or to a platform the relay already
+  carries, unless you chose to stream direct. Signing out sends it back to
+  where it went before.
+- A Twitch output with a stream key is hidden while the relay carries your
+  connected Twitch account, so Twitch is not shown twice.
+- DualStream's windows and controls take Stream Suite's look.
+
+### Changed
+
+- Adding a destination now has two tabs, one for your connected accounts
+  and one for a stream key. Connect another platform opens your account
+  page already signed in.
+- Before routing to the relay, the encoder question lists each setting it
+  would change, from what you have to what it would be.
+
+### Fixed
+
+- Platform icons in DualStream's windows are no longer cropped under some
+  themes.
+
 ## 0.3.11
 
 ### Twitch

@@ -146,12 +146,13 @@ WhatnotOutcome whatnotSetVideoSettings(WhatnotLink &link, const QJsonObject &dat
 
 	if (hasFps) {
 		/* The canvas runs at OBS's rate; the encoder can keep every
-		 * frame, or every second, third and so on. */
+		 * frame, or every second, third and so on, down to one a
+		 * second. */
 		const double canvasFps = double(ovi.fps_num) / double(ovi.fps_den);
 		const double wantedFps = double(fpsNum) / double(fpsDen);
 		const double divisor = canvasFps / wantedFps;
 		const double whole = std::round(divisor);
-		if (whole < 1.0 || std::fabs(divisor - whole) > 0.001) {
+		if (whole < 1.0 || whole > canvasFps || std::fabs(divisor - whole) > 0.001) {
 			link.tell(text("Whatnot.Notice.CanvasFps")
 					  .arg(QString::number(wantedFps, 'g', 4), QString::number(canvasFps, 'g', 4)));
 			return WhatnotOutcome::fail(WhatnotStatus::FieldOutOfRange,

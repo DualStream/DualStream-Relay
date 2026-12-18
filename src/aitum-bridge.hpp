@@ -121,8 +121,10 @@ struct DsrDestination;
  *                               measures the upload against what the
  *                               outputs need, with no sign-in: about seven
  *                               seconds, under 8 MB. Refused while a test
- *                               runs or OBS streams or records, and stopped
- *                               when either starts.
+ *                               runs or anything streams or records, and
+ *                               stopped when any of them starts.
+ *   dualstream_relay_uplink_stop(), ends a test under way, for one of
+ *                               Stream Suite's streams about to go out
  *   dualstream_relay_sign_out(out bool done)
  *   dualstream_relay_add_destination(out bool opened)
  *   dualstream_relay_edit_destination(in string id, out bool opened)
@@ -288,6 +290,7 @@ private:
 	static void addAccountProcs(proc_handler_t *ph);
 	static void onAccount(void *data, calldata_t *cd);
 	static void onUplinkTest(void *data, calldata_t *cd);
+	static void onUplinkStop(void *data, calldata_t *cd);
 	static void onSignOut(void *data, calldata_t *cd);
 	static void onAddDestination(void *data, calldata_t *cd);
 	static void onEditDestination(void *data, calldata_t *cd);

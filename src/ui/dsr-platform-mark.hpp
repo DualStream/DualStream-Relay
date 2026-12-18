@@ -41,8 +41,8 @@ QString dsrPlatformName(const QString &platform);
 QPixmap dsrPlatformMark(const QString &key, int side, qreal ratio);
 
 /* The mark on a label exactly its size. The label is named platformMark, which
- * the shared style sheet keeps clear of the margin a theme gives labels: that
- * margin is what cropped the mark top and bottom. */
+ * the shared style sheet keeps clear of the margin a theme gives labels, since
+ * that margin would crop the mark top and bottom. */
 QLabel *dsrMakePlatformMarkLabel(const QString &key, int side, qreal ratio);
 
 /* An account label with the platform prefix the server puts on it removed.

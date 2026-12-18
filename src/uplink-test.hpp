@@ -42,7 +42,10 @@ struct dsr_srt_link;
  * number without a test of its own.
  *
  * Never beside a stream or a recording, which need the line: a test asked
- * for then is refused, and one under way stops when either starts. The last
+ * for then is refused, and one under way stops when either starts. That
+ * includes the mobile stream, a Whatnot show and Stream Suite's own streams,
+ * which go out apart from OBS's own. A stream from any other plugin is only
+ * known once it is up, so it refuses a test but does not stop one. The last
  * reading is kept across restarts. */
 class UplinkTest : public QObject {
 	Q_OBJECT
@@ -77,14 +80,24 @@ public:
 	~UplinkTest() override;
 
 	/* Measures against the rate the outputs need, kept within what one
-	 * light test can carry. False when a test is under way already or
-	 * OBS is streaming or recording. */
+	 * light test can carry. False when a test is under way already, or
+	 * the line is in use. */
 	bool start(uint32_t targetKbps);
 	Reading reading() const;
 
 	static const char *stateName(State state);
 	/* A reading from anywhere, on the UI thread. */
 	void record(uint32_t kbps, bool open);
+
+	/* Something that needs the line is out or on its way: OBS's stream
+	 * or recording, the mobile stream, a Whatnot show, or any plugin's
+	 * stream. On the UI thread. */
+	static bool lineInUse();
+
+	/* For the streams OBS says nothing of, about to go out: the mobile
+	 * stream, a Whatnot show and Stream Suite's own. Each stops a test
+	 * under way itself. On the UI thread. */
+	static void stopForOutput();
 
 signals:
 	void changed();
