@@ -25,8 +25,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QPushButton>
 #include <QSaveFile>
 #include <QStyle>
+#include <QVBoxLayout>
 #include <QWidget>
 
 #include <obs-module.h>
@@ -170,6 +172,44 @@ QLabel *dsrMakeNote(const QString &text)
 	return note;
 }
 
+bool dsrInStreamSuite()
+{
+	return obs_get_module("aitum-stream-suite") != nullptr;
+}
+
+QString dsrBrandTitle()
+{
+	return dsrText(dsrInStreamSuite() ? "Brand.WindowAitum" : "Brand.Window");
+}
+
+QWidget *dsrMakeBrandHeader()
+{
+	QWidget *header = new QWidget;
+	QVBoxLayout *layout = new QVBoxLayout(header);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->setSpacing(2);
+	QLabel *name = new QLabel(dsrText(dsrInStreamSuite() ? "Brand.NameAitum" : "Brand.Name"));
+	name->setObjectName(QStringLiteral("brandName"));
+	layout->addWidget(name);
+	if (dsrInStreamSuite()) {
+		QLabel *by = new QLabel(dsrText("Brand.PoweredBy"));
+		by->setObjectName(QStringLiteral("brandBy"));
+		layout->addWidget(by);
+	}
+	return header;
+}
+
+QPushButton *dsrMakeLinkButton(const QString &text)
+{
+	QPushButton *link = new QPushButton(text);
+	link->setObjectName(QStringLiteral("linkButton"));
+	link->setCursor(Qt::PointingHandCursor);
+	link->setFlat(true);
+	/* Enter belongs to the window's main button, never to a link. */
+	link->setAutoDefault(false);
+	return link;
+}
+
 void dsrRepolish(QWidget *widget)
 {
 	widget->style()->unpolish(widget);
@@ -209,7 +249,7 @@ void dsrWriteFlag(const char *key, bool value)
 
 QString dsrSharedStyleSheet()
 {
-	return QStringLiteral(R"(
+	QString sheet = QStringLiteral(R"(
 #mutedText { color: palette(text); font-size: 12px; }
 #bodyText { font-size: 13px; }
 
@@ -254,6 +294,11 @@ QString dsrSharedStyleSheet()
 	background: rgba(255, 255, 255, 10);
 }
 
+/* The cards scroll over the dialog's own background. */
+#settingsScroll, #settingsScroll > QWidget, #settingsContent {
+	background: transparent;
+}
+
 /* One row shape for anything that names a platform: the destination rows in
  * the dock and the connected-account rows in the add dialog. */
 #destRow, #accountRow {
@@ -261,6 +306,14 @@ QString dsrSharedStyleSheet()
 	background: rgba(255, 255, 255, 10);
 }
 #accountRow[added="true"] { background: rgba(255, 255, 255, 6); }
+
+/* Stream Suite's theme spaces labels, buttons and lists apart with a margin
+ * of their own. Inside a row that margin crops the platform mark and pushes
+ * the row's controls off center. */
+#platformMark,
+#destRow QLabel, #destRow QPushButton, #destRow QComboBox,
+#accountRow QLabel, #accountRow QPushButton, #accountRow QComboBox { margin: 0; }
+#accountRow QPushButton, #accountRow QComboBox { padding-top: 0; padding-bottom: 0; }
 #destName { font-weight: 500; }
 #canvasBadge {
 	color: palette(text);
@@ -269,6 +322,27 @@ QString dsrSharedStyleSheet()
 	border-radius: 8px;
 	background: rgba(128, 128, 128, 40);
 }
+
+/* The product's name and the form under it in the sign-in and account
+ * windows. */
+#brandName { font-size: 20px; font-weight: 700; }
+#brandBy { color: #8A8A8A; font-size: 12px; }
+#formHeading { font-size: 15px; font-weight: 600; }
+#fieldLabel { font-size: 12px; font-weight: 500; }
+#formError { color: #F87171; font-size: 12px; }
+
+/* Text that acts as a link. The theme's button box is taken off. */
+QPushButton#linkButton {
+	background: transparent;
+	border: none;
+	padding: 0;
+	margin: 0;
+	min-height: 0;
+	color: #F3490E;
+	font-size: 12px;
+}
+QPushButton#linkButton:hover { text-decoration: underline; }
+QPushButton#linkButton:disabled { color: #8A8A8A; }
 
 #primaryButton {
 	background-color: #F3490E;
@@ -291,4 +365,12 @@ QScrollBar::handle:vertical:hover { background: rgba(128, 128, 128, 130); }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 )");
+	/* Stream Suite fills only the cards of its Outputs panel, one of which
+	 * is each relay destination. The destination rows here take that same
+	 * fill and the rest sit flat on the window. */
+	if (dsrInStreamSuite())
+		sheet += QStringLiteral(
+			"#settingsCard, #accountRow, #accountRow[added=\"true\"] { background: transparent; }\n"
+			"#destRow { background: rgba(127, 127, 127, 20); border-radius: 6px; }\n");
+	return sheet;
 }

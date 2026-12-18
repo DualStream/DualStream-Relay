@@ -33,10 +33,17 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <obs-module.h>
+
 #include "../relay-auth.hpp"
 #include "dsr-ui-common.hpp"
 
 namespace {
+
+const char *titleKey()
+{
+	return dsrInStreamSuite() ? "Premium.TitleAitum" : "Premium.Title";
+}
 
 QPushButton *makeButton(const QString &text, const char *objectName)
 {
@@ -62,7 +69,7 @@ QString planText(const DsrPlan &plan)
 
 PremiumDialog::PremiumDialog(RelayAuth *auth, QWidget *parent) : QDialog(parent), auth(auth)
 {
-	setWindowTitle(dsrText("Premium.Title"));
+	setWindowTitle(dsrText(titleKey()));
 	setMinimumWidth(440);
 	setStyleSheet(dsrSharedStyleSheet());
 
@@ -87,8 +94,8 @@ void PremiumDialog::buildChoosePage()
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->setSpacing(10);
 
-	layout->addWidget(dsrMakeSectionHeader("Premium.Title"));
-	QLabel *body = new QLabel(dsrText("Direct.Upsell"));
+	layout->addWidget(dsrMakeSectionHeader(titleKey()));
+	QLabel *body = new QLabel(dsrText(dsrInStreamSuite() ? "Premium.UpsellAitum" : "Direct.Upsell"));
 	body->setObjectName(QStringLiteral("bodyText"));
 	body->setWordWrap(true);
 	layout->addWidget(body);
@@ -158,7 +165,7 @@ void PremiumDialog::buildMessagePage()
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->setSpacing(10);
 
-	layout->addWidget(dsrMakeSectionHeader("Premium.Title"));
+	layout->addWidget(dsrMakeSectionHeader(titleKey()));
 	messageLabel = new QLabel;
 	messageLabel->setObjectName(QStringLiteral("bodyText"));
 	messageLabel->setWordWrap(true);
@@ -299,7 +306,7 @@ void PremiumDialog::confirm()
 		case DsrCheckoutState::Complete:
 			guard->inSystemBrowser = false;
 			guard->sessionId.clear();
-			guard->showMessage(dsrText("Premium.Done"), 0);
+			guard->showMessage(dsrText(dsrInStreamSuite() ? "Premium.DoneAitum" : "Premium.Done"), 0);
 			emit guard->purchased();
 			break;
 		case DsrCheckoutState::Open:

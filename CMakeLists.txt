@@ -61,8 +61,8 @@ if(ENABLE_LADDER_OUTPUT)
 endif()
 
 if(ENABLE_QT)
-  find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Widgets)
+  find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network)
+  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Widgets Qt6::Network)
   target_compile_options(
     ${CMAKE_PROJECT_NAME}
     PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header -Wno-comma>
@@ -84,6 +84,7 @@ target_sources(
     src/relay-service.c
     src/relay-stream-watch.c
     src/aitum-bridge.cpp
+    src/aitum-bridge-account.cpp
     src/aitum-bridge-rows.cpp
     src/aitum-bridge-sync.cpp
     src/aitum-canvas.cpp
@@ -100,16 +101,24 @@ target_sources(
     src/relay-direct.cpp
     src/relay-http.cpp
     src/relay-pairing.cpp
+    src/relay-sign-in.cpp
     src/relay-secrets.cpp
     src/relay-slate.cpp
     src/relay-status.cpp
     src/twitch-test.cpp
+    src/uplink-test.cpp
     src/vertical-canvas.cpp
     src/vertical-canvas-aitum.cpp
     src/vertical-layout.cpp
     src/vertical-scenes.cpp
     src/vertical-output.cpp
     src/vertical-transition.cpp
+    src/whatnot-link.cpp
+    src/whatnot-requests.cpp
+    src/whatnot-requests-config.cpp
+    src/whatnot-session.cpp
+    src/whatnot-show.cpp
+    src/whatnot-socket.cpp
     src/ui/dsr-platform-mark.cpp
     src/ui/dsr-source-icon.cpp
     src/ui/dsr-ui-common.cpp
@@ -137,11 +146,14 @@ target_sources(
     src/ui/destination-dialog.cpp
     src/ui/destination-dialog-add.cpp
     src/ui/destination-dialog-youtube.cpp
+    src/ui/account-dialog.cpp
     src/ui/premium-dialog.cpp
+    src/ui/sign-in-dialog.cpp
     src/ui/premium-browser.cpp
     src/ui/settings-dialog.cpp
     src/ui/settings-slate.cpp
     src/ui/settings-accounts.cpp
+    src/ui/settings-whatnot.cpp
     src/ui/youtube-dual.cpp
     src/ui/youtube-dual-view.cpp
 )

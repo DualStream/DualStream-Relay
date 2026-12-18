@@ -47,7 +47,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "../vertical-canvas.hpp"
 #include "dsr-platform-mark.hpp"
 #include "dsr-ui-common.hpp"
+#include "account-dialog.hpp"
 #include "premium-dialog.hpp"
+#include "sign-in-dialog.hpp"
 
 namespace {
 
@@ -116,10 +118,7 @@ void RelayDock::buildDirectSummary(QVBoxLayout *parent)
 
 	/* No logo to show: a custom server is whatever the user pasted, so the
 	 * neutral broadcast mark is the honest one. */
-	QLabel *mark = new QLabel;
-	mark->setPixmap(dsrPlatformMark(QString(), 28, devicePixelRatioF()));
-	mark->setFixedSize(28, 28);
-	row->addWidget(mark);
+	row->addWidget(dsrMakePlatformMarkLabel(QString(), 28, devicePixelRatioF()));
 
 	QVBoxLayout *lines = new QVBoxLayout;
 	lines->setContentsMargins(0, 0, 0, 0);
@@ -359,4 +358,23 @@ void RelayDock::premiumPurchased()
 	});
 	destinations->refresh();
 	status->pollNow();
+}
+
+void RelayDock::openSignIn(QWidget *over)
+{
+	if (signInDialog) {
+		signInDialog->raise();
+		signInDialog->activateWindow();
+		return;
+	}
+	signInDialog = new SignInDialog(auth, over ? over : this);
+	signInDialog->setAttribute(Qt::WA_DeleteOnClose);
+	signInDialog->show();
+}
+
+void RelayDock::openAccount(QWidget *over)
+{
+	AccountDialog dialog(auth, over ? over : this);
+	connect(&dialog, &AccountDialog::upgradeRequested, this, &RelayDock::openPremium);
+	dialog.exec();
 }

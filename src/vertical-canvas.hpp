@@ -45,6 +45,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
  * it. Straight to an RTMP server it cannot be, because OBS's Start Streaming
  * always carries the main canvas, so that path is driven from this class and
  * the dock offers the only control that can put a portrait program on air. */
+/* The video rate the mobile program is encoded at: the desktop stream's own
+ * rate, capped at the relay's figure for the portrait canvas. */
+int dsrPortraitVideoKbps();
+
 class AitumCanvas;
 
 class VerticalCanvas : public QObject {
@@ -154,6 +158,14 @@ public:
 	 * shared by seeding and the sources dock's actions. */
 	static void placeItem(obs_sceneitem_t *item, bool fill);
 
+	/* Give the canvas its video mix back if it was loaded without one.
+	 * Anything about to encode from the mobile canvas calls this first. */
+	void ensureVideo();
+
+	/* Another output encoding from the mobile canvas let go of it. A
+	 * replacement put off while the canvas was in use gets its go now. */
+	void retryDeferredWork();
+
 signals:
 	void changed();
 	void selectionChanged(qint64 itemId);
@@ -173,12 +185,10 @@ signals:
 private:
 	void adopt();
 	void teardown();
-	void ensureVideo();
 	void connectAitum();
 	void rescanAitum();
 	void forgetAitum();
 	void reconcileScenes();
-	void retryDeferredWork();
 	void replaceCanvas(const char *reason, bool deferWhileInUse);
 	bool canvasInUse() const;
 	void setCanvasHandle(obs_canvas_t *next);

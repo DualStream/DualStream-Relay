@@ -146,7 +146,7 @@ void AitumBridge::reconcile(const QString &id)
 		}
 	}
 
-	if (!output.relay || role.isEmpty()) {
+	if (!output.relay || role.isEmpty() || isTwitchIngest(output.server)) {
 		if (dest) {
 			removeRow(id, destId);
 		} else if (!destId.isEmpty()) {

@@ -32,6 +32,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QLabel>
 #include <QPointer>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -44,6 +47,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "../relay-slate.hpp"
 #include "../twitch-test.h"
 #include "../vertical-canvas.hpp"
+#include "../whatnot-link.hpp"
 #include "dsr-ui-common.hpp"
 #include "vertical-common.hpp"
 
@@ -93,17 +97,35 @@ SettingsDialog::SettingsDialog(RelayAuth *auth, RelayStatus *status, QWidget *pa
 	QVBoxLayout *root = new QVBoxLayout(this);
 	root->setSpacing(10);
 
-	buildAccountCard(root);
+	/* The cards scroll and the Close button stays put, so the window fits
+	 * a short screen however many cards it has. */
+	QWidget *content = new QWidget;
+	content->setObjectName(QStringLiteral("settingsContent"));
+	QVBoxLayout *cards = new QVBoxLayout(content);
+	cards->setContentsMargins(0, 0, 0, 0);
+	cards->setSpacing(10);
+
+	buildAccountCard(cards);
 	if (auth->signedIn())
-		buildAccountsCard(root);
-	buildStreamingCard(root);
-	buildProtectionCard(root);
-	buildSlateCard(root);
+		buildAccountsCard(cards);
+	buildStreamingCard(cards);
+	buildProtectionCard(cards);
+	buildSlateCard(cards);
 	if (VerticalCanvas::instance())
-		buildVerticalCard(root);
-	buildTwitchTestCard(root);
-	buildDiagnosticsCard(root);
-	root->addStretch();
+		buildVerticalCard(cards);
+	if (WhatnotLink::instance())
+		buildWhatnotCard(cards);
+	buildTwitchTestCard(cards);
+	buildDiagnosticsCard(cards);
+	cards->addStretch();
+
+	QScrollArea *scroll = new QScrollArea;
+	scroll->setObjectName(QStringLiteral("settingsScroll"));
+	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	scroll->setWidget(content);
+	root->addWidget(scroll, 1);
 
 	QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
 	buttons->button(QDialogButtonBox::Close)->setText(dsrText("Button.Close"));
@@ -112,6 +134,16 @@ SettingsDialog::SettingsDialog(RelayAuth *auth, RelayStatus *status, QWidget *pa
 
 	refreshTarget();
 	loadProtection();
+
+	/* As tall as the cards, up to most of the screen it opens on. */
+	QScreen *screen = parent ? parent->screen() : QGuiApplication::primaryScreen();
+	const int roomy = screen ? screen->availableGeometry().height() * 85 / 100 : 720;
+	const int wanted = content->sizeHint().height() + buttons->sizeHint().height() + root->spacing() +
+			   root->contentsMargins().top() + root->contentsMargins().bottom();
+	const int scrollBar = scroll->verticalScrollBar()->sizeHint().width();
+	resize(qMax(minimumWidth(), content->sizeHint().width() + scrollBar + root->contentsMargins().left() +
+					    root->contentsMargins().right()),
+	       qMin(wanted, roomy));
 }
 
 /* One rounded surface per topic, so the dialog reads as a handful of cards
