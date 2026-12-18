@@ -67,6 +67,8 @@ private:
 	void removeSlate();
 
 	void buildVerticalCard(QVBoxLayout *root);
+	/* Implemented in settings-whatnot.cpp. */
+	void buildWhatnotCard(QVBoxLayout *root);
 	void buildTwitchTestCard(QVBoxLayout *root);
 	void buildDiagnosticsCard(QVBoxLayout *root);
 

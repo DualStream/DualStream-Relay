@@ -53,6 +53,8 @@ public:
 private:
 	/* Implemented in destination-dialog-add.cpp. */
 	void buildAddUi();
+	QWidget *buildAccountsPage();
+	QWidget *buildStreamKeyPage();
 	void loadSuggestions();
 	QWidget *makeAccountRow(const DsrSuggestion &suggestion);
 	static QString suggestionName(const DsrSuggestion &suggestion);

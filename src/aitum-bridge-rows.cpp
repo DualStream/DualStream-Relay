@@ -27,6 +27,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <QJsonObject>
 #include <QPointer>
+#include <QUrl>
 
 #include <obs-module.h>
 #include <plugin-support.h>
@@ -76,6 +77,13 @@ QPair<QString, QString> AitumBridge::stateOf(const QString &id) const
 		return state("unavailable", text("Aitum.SignIn"));
 	if (!ready)
 		return state("unavailable", reason);
+	/* Covered: the account's own Twitch row streams it, so Stream Suite
+	 * hides the output rather than show it twice. */
+	if (isTwitchIngest(output.server)) {
+		const DsrDestination *account = twitchAccount();
+		return account ? state("covered", dsrStripPlatformPrefix(account->label, account->platform))
+			       : state("account", text("Aitum.TwitchConnect"));
+	}
 	if (failures.contains(id))
 		return state("error", failures.value(id));
 
@@ -201,4 +209,44 @@ void AitumBridge::takeSetDestination(const QString &id, bool enabled)
 			errorKey.toUtf8().constData());
 		guard->recompute();
 	});
+}
+
+QString AitumBridge::ingestPlatform(const QString &server)
+{
+	QString host = QUrl(server.trimmed()).host().toLower();
+	if (host.endsWith(QChar('.')))
+		host.chop(1);
+	const auto within = [&host](const char *domain) {
+		const QString name = QString::fromLatin1(domain);
+		return host == name || host.endsWith(QChar('.') + name);
+	};
+	/* Twitch's hosts are the ones the website refuses as a Twitch ingest
+	 * (lib/relay/twitch-ingest.ts). Kick's ingest sits on the same video
+	 * network under its own name. */
+	if (within("twitch.tv") || host.endsWith(QLatin1String(".contribute.live-video.net")) ||
+	    host == QLatin1String("ingest.global-contribute.live-video.net"))
+		return QStringLiteral("twitch");
+	if (host == QLatin1String("fa723fc1b171.global-contribute.live-video.net"))
+		return QStringLiteral("kick");
+	if (within("youtube.com"))
+		return QStringLiteral("youtube");
+	if (within("facebook.com"))
+		return QStringLiteral("facebook");
+	if (within("pscp.tv"))
+		return QStringLiteral("x");
+	return QString();
+}
+
+bool AitumBridge::isTwitchIngest(const QString &server)
+{
+	return ingestPlatform(server) == QLatin1String("twitch");
+}
+
+const DsrDestination *AitumBridge::twitchAccount() const
+{
+	for (const DsrDestination &dest : destinations->list()) {
+		if (dest.type == QLatin1String("oauth") && dest.platform == QLatin1String("twitch"))
+			return &dest;
+	}
+	return nullptr;
 }

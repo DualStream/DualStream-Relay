@@ -29,15 +29,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "relay-auth.hpp"
 #include "relay-destinations.hpp"
 #include "relay-status.hpp"
+#include "uplink-test.hpp"
 #include "vertical-canvas.hpp"
 
 namespace {
 
-/* libobs cannot take a proc back once it is added, so they are added once
- * and find the bridge through this, cleared when the bridge goes. A call that
- * comes in after that is answered as though the relay were unavailable. */
-QMutex bridgeMutex;
-AitumBridge *liveBridge = nullptr;
 bool procsAdded = false;
 
 QString text(const char *key)
@@ -71,12 +67,15 @@ QPair<QString, QString> state(const char *name, const QString &detail = QString(
 
 } // namespace
 
+QMutex AitumBridge::bridgeMutex;
+AitumBridge *AitumBridge::liveBridge = nullptr;
+
 bool AitumBridge::Snapshot::operator==(const Snapshot &other) const
 {
 	return ready == other.ready && routed == other.routed && purchase == other.purchase && signIn == other.signIn &&
 	       route == other.route && reason == other.reason && mobileCanvas == other.mobileCanvas &&
 	       notice == other.notice && scope == other.scope && page == other.page && states == other.states &&
-	       rows == other.rows;
+	       rows == other.rows && account == other.account;
 }
 
 /* A newline cannot be part of an OBS profile name or a Stream Suite output
@@ -95,7 +94,8 @@ AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, Relay
 	: QObject(parent),
 	  auth(auth),
 	  destinations(destinations),
-	  status(status)
+	  status(status),
+	  uplink(new UplinkTest(auth, this))
 {
 	{
 		const QMutexLocker lock(&bridgeMutex);
@@ -128,6 +128,7 @@ AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, Relay
 			proc_handler_add(ph, "void dualstream_relay_sign_in(out bool opened)", onSignIn, nullptr);
 			proc_handler_add(ph, "void dualstream_relay_route(out bool routed)", onRoute, nullptr);
 			signal_handler_add(obs_get_signal_handler(), "void dualstream_relay_changed()");
+			addAccountProcs(ph);
 			procsAdded = true;
 		}
 	}
@@ -135,8 +136,11 @@ AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, Relay
 	connect(auth, &RelayAuth::stateChanged, this, [this]() {
 		loadLinks();
 		reconcileAll();
+		refreshAccount();
 		recompute();
+		offerDirect();
 	});
+	connect(uplink, &UplinkTest::changed, this, &AitumBridge::recompute);
 	connect(destinations, &RelayDestinations::changed, this, &AitumBridge::listRead);
 	connect(destinations, &RelayDestinations::loadFailed, this, &AitumBridge::listRead);
 	connect(status, &RelayStatus::updated, this, &AitumBridge::recompute);
@@ -163,10 +167,14 @@ void AitumBridge::setReady(bool isReady, const QString &why, bool isRouted, bool
 {
 	if (ready == isReady && reason == why && routed == isRouted && purchase == canPurchase)
 		return;
+	/* The dock found the subscription started or ended. */
+	const bool subscriptionMoved = purchase != canPurchase;
 	ready = isReady;
 	reason = why;
 	routed = isRouted;
 	purchase = canPurchase;
+	if (subscriptionMoved)
+		refreshAccount();
 	reconcileAll();
 	recompute();
 }
@@ -176,6 +184,10 @@ void AitumBridge::onFrontendEvent(enum obs_frontend_event event, void *data)
 	AitumBridge *self = static_cast<AitumBridge *>(data);
 	switch (event) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+		self->refreshAccount();
+		self->recompute();
+		self->offerDirect();
+		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPING:
@@ -456,7 +468,8 @@ void AitumBridge::recompute()
 	/* The dock refuses to change the route once a stream is under way, so
 	 * it is not offered then; the streaming events below recompute this. */
 	next.route = next.ready && !routed && !obs_frontend_streaming_active();
-	next.page = auth->webUrl(QStringLiteral("/account"));
+	next.page = auth->webUrl(auth->signedIn() ? QStringLiteral("/account") : QStringLiteral("/aitum"));
+	next.account = accountView();
 	next.rows = buildRows(next.mobileCanvas);
 	for (auto it = outputs.constBegin(); it != outputs.constEnd(); ++it)
 		next.states.insert(it.key(), stateOf(it.key()));

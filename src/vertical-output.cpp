@@ -43,26 +43,26 @@ namespace {
 const int kReconnectRetries = 25;
 const int kReconnectDelaySec = 2;
 
+} // namespace
+
 /* Portrait is the same pixel count rotated, so it goes out at the bitrate the
  * desktop stream is tuned to, as the desktop app does; the relay's figure for
  * the canvas is the ceiling. The uplink then carries twice the desktop rate
  * with both canvases on, not the desktop rate plus a fixed 6000, which no
  * ordinary upload takes. On the relay that is the most it sends; the upload
  * budget holds it lower when the line needs it to. */
-int portraitVideoKbps()
+int dsrPortraitVideoKbps()
 {
 	const struct dsr_canvas_limits &limits = dsr_limits_get()->portrait;
 	const int desktopKbps = dsr_get_configured_bitrate_kbps();
 	return desktopKbps > 0 ? std::min(desktopKbps, limits.video_kbps) : limits.video_kbps;
 }
 
-} // namespace
-
 int VerticalCanvas::plannedRelayKbps() const
 {
 	if (!mobileAvailable() || !hasPortraitDests)
 		return 0;
-	return portraitVideoKbps();
+	return dsrPortraitVideoKbps();
 }
 
 /* obs_output_start returning true only means the request was accepted. The
@@ -184,7 +184,7 @@ bool VerticalCanvas::startOutput(const QString &server, const QString &key, bool
 	obs_data_release(serviceSettings);
 
 	const struct dsr_canvas_limits &limits = dsr_limits_get()->portrait;
-	const int videoKbps = portraitVideoKbps();
+	const int videoKbps = dsrPortraitVideoKbps();
 	obs_data_t *videoSettings = obs_data_create();
 	obs_data_set_int(videoSettings, "bitrate", videoKbps);
 	obs_data_set_int(videoSettings, "keyint_sec", limits.keyint_sec);

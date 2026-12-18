@@ -35,6 +35,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QTabWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -79,46 +80,92 @@ const char *presetHelpKey(const QString &preset)
 	return "";
 }
 
+/* One height for every account row, whether or not it has controls in it. */
+constexpr int kAccountRowHeight = 52;
+constexpr int kAccountControlHeight = 32;
+
 } // namespace
 
 void DestinationDialog::buildAddUi()
 {
-	setMinimumWidth(420);
+	setMinimumWidth(500);
 	/* The dialog carries the shared rules itself rather than relying on
 	 * inheriting them from whichever dock opened it. */
 	setStyleSheet(dsrSharedStyleSheet());
 	QVBoxLayout *layout = new QVBoxLayout(this);
+	layout->setContentsMargins(20, 16, 20, 16);
+	layout->setSpacing(12);
 
-	QHBoxLayout *accountsHeader = new QHBoxLayout;
-	accountsHeader->addWidget(dsrMakeSectionHeader("Destinations.ConnectedAccounts"));
-	accountsHeader->addStretch();
-	/* Connecting a platform is an account-level action the plugin cannot do
-	 * for the user, so the section that depends on it says where to go. */
-	QPushButton *manageAccounts = new QPushButton(dsrText("Destinations.ManageAccounts"));
-	manageAccounts->setObjectName(QStringLiteral("secondaryButton"));
-	manageAccounts->setCursor(Qt::PointingHandCursor);
-	connect(manageAccounts, &QPushButton::clicked, this,
-		[this]() { QDesktopServices::openUrl(QUrl(auth->webUrl(QStringLiteral("/account")))); });
-	accountsHeader->addWidget(manageAccounts);
-	layout->addLayout(accountsHeader);
+	/* The two ways to add one get a tab each, so neither pushes the other
+	 * off the bottom of the window. */
+	QTabWidget *tabs = new QTabWidget;
+	tabs->setDocumentMode(true);
+	tabs->addTab(buildAccountsPage(), dsrText("Destinations.ConnectedAccounts"));
+	tabs->addTab(buildStreamKeyPage(), dsrText("Destinations.TabStreamKey"));
+	layout->addWidget(tabs, 1);
+
+	/* Asked once for both tabs: either way the stream goes somewhere new. */
+	termsCheck = new QCheckBox(dsrText("Destinations.TermsAck"));
+	layout->addWidget(termsCheck);
+
+	errorLabel = new QLabel;
+	errorLabel->setObjectName(QStringLiteral("formError"));
+	errorLabel->setWordWrap(true);
+	errorLabel->setVisible(false);
+	layout->addWidget(errorLabel);
+
+	QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+	buttons->button(QDialogButtonBox::Close)->setText(dsrText("Button.Close"));
+	layout->addWidget(buttons);
+}
+
+QWidget *DestinationDialog::buildAccountsPage()
+{
+	QWidget *page = new QWidget;
+	QVBoxLayout *pageLayout = new QVBoxLayout(page);
+	pageLayout->setContentsMargins(0, 14, 0, 0);
+	pageLayout->setSpacing(10);
 
 	QWidget *suggestionHost = new QWidget;
 	suggestionLayout = new QVBoxLayout(suggestionHost);
 	suggestionLayout->setContentsMargins(0, 0, 0, 0);
+	suggestionLayout->setSpacing(6);
 	suggestionEmptyLabel = new QLabel(dsrText("Destinations.LoadingAccounts"));
 	suggestionEmptyLabel->setObjectName(QStringLiteral("mutedText"));
 	suggestionEmptyLabel->setWordWrap(true);
 	suggestionLayout->addWidget(suggestionEmptyLabel);
-	layout->addWidget(suggestionHost);
+	pageLayout->addWidget(suggestionHost);
 
-	layout->addWidget(dsrMakeSeparator());
-	layout->addWidget(dsrMakeSectionHeader("Destinations.CustomRtmp"));
+	/* Connecting a platform means signing in on the platform's own site,
+	 * which takes a browser. The account page opens already signed in. */
+	QPushButton *connectPlatform = dsrMakeLinkButton(dsrText("Destinations.ConnectPlatform"));
+	connect(connectPlatform, &QPushButton::clicked, this, [this]() {
+		auth->requestWebHandoff([](const QString &url) { QDesktopServices::openUrl(QUrl(url)); });
+	});
+	pageLayout->addWidget(connectPlatform, 0, Qt::AlignLeft);
+	pageLayout->addStretch();
+	return page;
+}
+
+QWidget *DestinationDialog::buildStreamKeyPage()
+{
+	QWidget *page = new QWidget;
+	QVBoxLayout *pageLayout = new QVBoxLayout(page);
+	pageLayout->setContentsMargins(0, 14, 0, 0);
+	pageLayout->setSpacing(10);
+
 	/* The platforms live in the Platform list below, which is the one place
 	 * somebody looking for their own platform by name does not think to
 	 * open. Naming them here is what makes them findable. */
-	layout->addWidget(dsrMakeNote(dsrText("Destinations.CustomRtmpNote")));
+	pageLayout->addWidget(dsrMakeNote(dsrText("Destinations.CustomRtmpNote")));
 
 	QFormLayout *form = new QFormLayout;
+	form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+	form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+	form->setHorizontalSpacing(14);
+	form->setVerticalSpacing(8);
+
 	presetCombo = new QComboBox;
 	presetCombo->addItem(dsrText("Destinations.Preset.Generic"), QString());
 	presetCombo->addItem(dsrText("Destinations.Preset.TikTok"), QStringLiteral("tiktok"));
@@ -170,35 +217,22 @@ void DestinationDialog::buildAddUi()
 	connect(canvasCombo, &QComboBox::currentIndexChanged, this, &DestinationDialog::updateAudioRow);
 	updateAudioRow();
 
-	layout->addLayout(form);
-	layout->addWidget(canvasNote);
-	layout->addWidget(audioNote);
+	pageLayout->addLayout(form);
+	pageLayout->addWidget(canvasNote);
+	pageLayout->addWidget(audioNote);
 
 	connect(presetCombo, &QComboBox::currentIndexChanged, this, &DestinationDialog::applyPreset);
 
 	customAddButton = new QPushButton(dsrText("Destinations.Add"));
 	customAddButton->setObjectName(QStringLiteral("primaryButton"));
+	customAddButton->setCursor(Qt::PointingHandCursor);
 	connect(customAddButton, &QPushButton::clicked, this, &DestinationDialog::submitCustom);
 	QHBoxLayout *customButtonRow = new QHBoxLayout;
 	customButtonRow->addStretch();
 	customButtonRow->addWidget(customAddButton);
-	layout->addLayout(customButtonRow);
-
-	layout->addWidget(dsrMakeSeparator());
-
-	termsCheck = new QCheckBox(dsrText("Destinations.TermsAck"));
-	layout->addWidget(termsCheck);
-
-	errorLabel = new QLabel;
-	errorLabel->setWordWrap(true);
-	errorLabel->setStyleSheet(QStringLiteral("color: #EF4444;"));
-	errorLabel->setVisible(false);
-	layout->addWidget(errorLabel);
-
-	QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-	buttons->button(QDialogButtonBox::Close)->setText(dsrText("Button.Close"));
-	layout->addWidget(buttons);
+	pageLayout->addLayout(customButtonRow);
+	pageLayout->addStretch();
+	return page;
 }
 
 /* Fill in what the chosen preset already determines: its ingest host, its
@@ -241,14 +275,12 @@ QWidget *DestinationDialog::makeAccountRow(const DsrSuggestion &suggestion)
 	QWidget *row = new QWidget(this);
 	row->setObjectName(QStringLiteral("accountRow"));
 	row->setProperty("added", added);
+	row->setFixedHeight(kAccountRowHeight);
 	QHBoxLayout *rowLayout = new QHBoxLayout(row);
-	rowLayout->setContentsMargins(10, 6, 8, 6);
-	rowLayout->setSpacing(9);
+	rowLayout->setContentsMargins(12, 0, 10, 0);
+	rowLayout->setSpacing(10);
 
-	QLabel *mark = new QLabel;
-	mark->setPixmap(dsrPlatformMark(dsrPlatformKey(suggestion.platform), 28, devicePixelRatioF()));
-	mark->setFixedSize(28, 28);
-	rowLayout->addWidget(mark);
+	rowLayout->addWidget(dsrMakePlatformMarkLabel(dsrPlatformKey(suggestion.platform), 28, devicePixelRatioF()));
 
 	QLabel *name = new QLabel(suggestionName(suggestion));
 	name->setObjectName(added ? QStringLiteral("mutedText") : QStringLiteral("destName"));
@@ -265,6 +297,8 @@ QWidget *DestinationDialog::makeAccountRow(const DsrSuggestion &suggestion)
 	fillCanvasCombo(canvas, suggestion.platform,
 			suggestion.suggestedCanvas.isEmpty() ? QStringLiteral("landscape") : suggestion.suggestedCanvas,
 			nullptr);
+	canvas->setFixedHeight(kAccountControlHeight);
+	canvas->setMinimumWidth(120);
 	rowLayout->addWidget(canvas);
 
 	/* Secondary here, primary on the custom form: with a row per account the
@@ -272,6 +306,8 @@ QWidget *DestinationDialog::makeAccountRow(const DsrSuggestion &suggestion)
 	QPushButton *add = new QPushButton(dsrText("Destinations.Add"));
 	add->setObjectName(QStringLiteral("secondaryButton"));
 	add->setCursor(Qt::PointingHandCursor);
+	add->setFixedHeight(kAccountControlHeight);
+	add->setMinimumWidth(72);
 	rowLayout->addWidget(add);
 
 	QPointer<DestinationDialog> self(this);

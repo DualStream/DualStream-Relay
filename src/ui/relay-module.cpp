@@ -29,6 +29,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "../relay-output.h"
 #include "../vertical-canvas.hpp"
+#include "../whatnot-link.hpp"
 #include "relay-dock.hpp"
 #include "vertical-dock.hpp"
 #include "vertical-sources-dock.hpp"
@@ -37,6 +38,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 static RelayDock *dockInstance = nullptr;
 static VerticalCanvas *verticalManager = nullptr;
+static WhatnotLink *whatnotLink = nullptr;
 static VerticalDock *verticalDockInstance = nullptr;
 static obs_hotkey_id endHotkeyId = OBS_INVALID_HOTKEY_ID;
 
@@ -55,9 +57,12 @@ void dsrShowVerticalDock()
 
 static void frontend_event_cb(enum obs_frontend_event event, void *)
 {
-	/* The manager first: the relay dock reads its state, and on teardown
+	/* A Whatnot show encodes from the mobile canvas, so it lets go first.
+	 * Then the manager: the relay dock reads its state, and on teardown
 	 * events the manager must let go of libobs objects before anything
 	 * else reacts. */
+	if (whatnotLink)
+		whatnotLink->handleFrontendEvent(event);
 	if (verticalManager)
 		verticalManager->handleFrontendEvent(event);
 	if (dockInstance)
@@ -79,11 +84,14 @@ static void end_hotkey_cb(void *, obs_hotkey_id, obs_hotkey_t *, bool pressed)
 extern "C" bool dsr_frontend_init(void)
 {
 	verticalManager = new VerticalCanvas();
+	whatnotLink = new WhatnotLink();
 
 	dockInstance = new RelayDock();
 	if (!obs_frontend_add_dock_by_id("dsr_relay_dock", obs_module_text("Dock.Title"), dockInstance)) {
 		delete dockInstance;
 		dockInstance = nullptr;
+		delete whatnotLink;
+		whatnotLink = nullptr;
 		delete verticalManager;
 		verticalManager = nullptr;
 		return false;
@@ -121,7 +129,11 @@ extern "C" void dsr_frontend_shutdown(void)
 	dsr_stream_watch_disarm();
 	dsr_stream_watch_clear();
 	/* The dock widgets belong to the OBS main window and are destroyed
-	 * with it. The manager holds libobs references, so it goes now. */
+	 * with it. The manager and the Whatnot link hold libobs references, so
+	 * they go now, the link first since its show encodes from the manager's
+	 * canvas. */
+	delete whatnotLink;
+	whatnotLink = nullptr;
 	delete verticalManager;
 	verticalManager = nullptr;
 	verticalDockInstance = nullptr;

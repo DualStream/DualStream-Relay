@@ -165,6 +165,8 @@ void dsr_ladder_uplink_measure(struct dsr_ladder_output *o)
 		return;
 
 	dsr_uplink_session_begin(measured ? result.capacity_kbps : 0, measured && result.open);
+	if (measured)
+		dsr_uplink_test_record(result.capacity_kbps, result.open);
 
 	/* A Twitch ladder asked for next is sized to what the line carries,
 	 * not to what the profile was set to, so a thin upload is offered the

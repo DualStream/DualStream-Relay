@@ -53,15 +53,20 @@ struct DsrApiResult {
  * The transport itself lives in relay-http.cpp; results are delivered back
  * on the UI thread.
  *
- * Sign-in is browser pairing only: the plugin shows a short code, the user
- * approves it at dualstream.gg, and the plugin polls for a token. No
- * password ever passes through this process, and the token lives under the
- * module config directory, never in a scene collection. */
+ * Sign-in is device pairing: the plugin gets a short code, the code is
+ * approved for an account, and the plugin polls for a token. It is approved
+ * at dualstream.gg, or from the sign-in window inside OBS, which sends the
+ * password to the website's sign-in once and keeps neither it nor the
+ * session that comes back. The token lives under the module config
+ * directory, never in a scene collection. */
 class RelayAuth : public QObject {
 	Q_OBJECT
 
 public:
 	using Handler = std::function<void(const DsrApiResult &)>;
+	/* Told the locale key of what went wrong. Success is the pairing
+	 * finishing, which pairingFinished reports. */
+	using Failed = std::function<void(const QString &errorKey)>;
 
 	explicit RelayAuth(QObject *parent = nullptr);
 
@@ -82,8 +87,17 @@ public:
 	QString pairingCode() const { return userCode; }
 	QString pairingUrl() const { return verifyUrl; }
 
-	void startPairing();
+	/* showPage opens the approval page in the browser; without it the code
+	 * waits for the sign-in window to approve it. */
+	void startPairing(bool showPage = true);
 	void cancelPairing();
+	void signInWithPassword(const QString &email, const QString &password, Failed failed);
+	/* A new account, then signed in with it. */
+	void createAccount(const QString &name, const QString &email, const QString &password, Failed failed);
+	/* An address that signs a browser in once, so the account page opens
+	 * signed in. The plain account page, which asks for a sign-in, when the
+	 * website cannot hand one out. */
+	void requestWebHandoff(std::function<void(const QString &url)> done);
 	void signOut();
 
 	/* The session died under us: a request came back 401 and the refresh
@@ -127,6 +141,8 @@ private:
 	void saveState();
 	void pollPairing();
 	void finishPairing(bool ok, const QString &errorKey);
+	void approveOwnCode();
+	void dropSignIn();
 	QString statePath() const;
 
 	DsrHttpClient http;
@@ -146,4 +162,9 @@ private:
 	QTimer pollTimer;
 	qint64 pairingDeadlineMs = 0;
 	bool pollInFlight = false;
+	bool showPairingPage = true;
+	/* The website session from a password sign-in, held only until it has
+	 * approved this install's code. */
+	QByteArray pendingSession;
+	Failed pendingFailed;
 };

@@ -24,6 +24,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 class QFrame;
 class QLabel;
+class QPushButton;
 class QWidget;
 
 /* Helpers every dock in this plugin needs. They live here so the docks share
@@ -57,6 +58,19 @@ QLabel *dsrMakeSectionHeader(const char *key);
 
 /* Quiet wrapped line under a control, explaining what it does. */
 QLabel *dsrMakeNote(const QString &text);
+
+/* Inside Aitum Stream Suite the relay is sold as Aitum Relay, so the windows
+ * that name it say so. Stripe's page, the receipts and the website stay
+ * DualStream's. */
+bool dsrInStreamSuite();
+QString dsrBrandTitle();
+
+/* The product's name at the top of a window, with "Powered by DualStream"
+ * under it inside Stream Suite. */
+QWidget *dsrMakeBrandHeader();
+
+/* A button that reads as a link: no box, the accent color. */
+QPushButton *dsrMakeLinkButton(const QString &text);
 
 /* Re-evaluate a widget's style after a dynamic property changed. */
 void dsrRepolish(QWidget *widget);

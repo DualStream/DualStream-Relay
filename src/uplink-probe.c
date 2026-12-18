@@ -383,14 +383,31 @@ bool dsr_uplink_probe_stream_id(const char *stream_id, char *out, size_t out_len
 	return written > 0 && (size_t)written < out_len;
 }
 
+static bool probe_single(struct dsr_srt_link *link, const char *server_url, const char *probe_stream_id,
+			 uint32_t target_kbps, const volatile bool *abort_flag, struct samples *s,
+			 struct dsr_uplink_probe_result *out)
+{
+	memset(out, 0, sizeof(*out));
+	if (target_kbps == 0 || !probe_once(link, server_url, probe_stream_id, target_kbps, abort_flag, s))
+		return false;
+	start_capacity(s, out);
+	return true;
+}
+
+bool dsr_uplink_probe_single(struct dsr_srt_link *link, const char *server_url, const char *probe_stream_id,
+			     uint32_t target_kbps, const volatile bool *abort_flag, struct dsr_uplink_probe_result *out)
+{
+	struct samples s;
+	return probe_single(link, server_url, probe_stream_id, target_kbps, abort_flag, &s, out) &&
+	       out->capacity_kbps > 0;
+}
+
 bool dsr_uplink_probe(struct dsr_srt_link *link, const char *server_url, const char *probe_stream_id,
 		      uint32_t target_kbps, const volatile bool *abort_flag, struct dsr_uplink_probe_result *out)
 {
-	memset(out, 0, sizeof(*out));
 	struct samples s;
-	if (target_kbps == 0 || !probe_once(link, server_url, probe_stream_id, target_kbps, abort_flag, &s))
+	if (!probe_single(link, server_url, probe_stream_id, target_kbps, abort_flag, &s, out))
 		return false;
-	start_capacity(&s, out);
 
 	if (delivered(&s) < (double)target_kbps / LOWER_PROBE_DIVISOR) {
 		struct samples lower;

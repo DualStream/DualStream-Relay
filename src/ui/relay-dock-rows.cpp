@@ -199,10 +199,7 @@ QWidget *RelayDock::makeRow(const DsrDestination &dest, const DsrDestStatus *liv
 	lineLayout->setContentsMargins(0, 0, 0, 0);
 	lineLayout->setSpacing(9);
 
-	QLabel *mark = new QLabel;
-	mark->setPixmap(dsrPlatformMark(platformKey(dest), 28, devicePixelRatioF()));
-	mark->setFixedSize(28, 28);
-	lineLayout->addWidget(mark);
+	lineLayout->addWidget(dsrMakePlatformMarkLabel(platformKey(dest), 28, devicePixelRatioF()));
 
 	QLabel *name = new QLabel(platformDisplay(dest));
 	name->setObjectName(QStringLiteral("destName"));
@@ -262,15 +259,7 @@ QWidget *RelayDock::makeRow(const DsrDestination &dest, const DsrDestStatus *liv
 	}
 
 	menu->addSeparator();
-	menu->addAction(dsrText("Destinations.Remove"), this, [this, id]() {
-		const QMessageBox::StandardButton answer = QMessageBox::question(
-			this, dsrText("Destinations.RemoveTitle"), dsrText("Destinations.RemoveConfirm"));
-		if (answer != QMessageBox::Yes)
-			return;
-		/* The destination is going, so the key kept for it goes too. */
-		dsrSecretForget(id);
-		destinations->remove(id, nullptr);
-	});
+	menu->addAction(dsrText("Destinations.Remove"), this, [this, id]() { removeDestination(id, this); });
 
 	menuButton->setMenu(menu);
 	lineLayout->addWidget(menuButton);
@@ -306,4 +295,15 @@ QWidget *RelayDock::makeRow(const DsrDestination &dest, const DsrDestStatus *liv
 	}
 
 	return row;
+}
+
+void RelayDock::removeDestination(const QString &id, QWidget *over)
+{
+	const QMessageBox::StandardButton answer = QMessageBox::question(over, dsrText("Destinations.RemoveTitle"),
+									 dsrText("Destinations.RemoveConfirm"));
+	if (answer != QMessageBox::Yes)
+		return;
+	/* The destination is going, so the key kept for it goes too. */
+	dsrSecretForget(id);
+	destinations->remove(id, nullptr);
 }

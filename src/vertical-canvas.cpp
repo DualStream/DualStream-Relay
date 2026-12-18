@@ -31,6 +31,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "ladder.h"
 #include "relay-output.h"
 #include "vertical-geometry.hpp"
+#include "whatnot-link.hpp"
 
 namespace {
 
@@ -117,12 +118,13 @@ void VerticalCanvas::setCanvasHandle(obs_canvas_t *next)
 }
 
 /* Whether anything is encoding from this canvas's mix, or may be about to:
- * the mobile output, or the stream output from the moment it takes the
- * service, since dual format builds its encoders on this mix during that
- * window. Other outputs never read this mix. */
+ * the mobile output, a Whatnot show, or the stream output from the moment it
+ * takes the service, since dual format builds its encoders on this mix
+ * during that window. Other outputs never read this mix. */
 bool VerticalCanvas::canvasInUse() const
 {
-	return publishing() || obs_frontend_streaming_active() || dsr_stream_output_engaged();
+	return publishing() || obs_frontend_streaming_active() || dsr_stream_output_engaged() ||
+	       dsrWhatnotUsesMobileCanvas();
 }
 
 /* A dual format session leaves its encoders on the stream output between
@@ -382,6 +384,7 @@ void VerticalCanvas::retryDeferredWork()
 
 void VerticalCanvas::teardown()
 {
+	dsrWhatnotReleaseMobileCanvas();
 	setSelectedItemId(-1);
 	stopOutput(true);
 	releaseOutput();

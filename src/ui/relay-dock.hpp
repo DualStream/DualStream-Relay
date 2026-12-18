@@ -53,6 +53,7 @@ class QVBoxLayout;
  * never carries video and never adds a second start control. */
 class AitumBridge;
 class PremiumDialog;
+class SignInDialog;
 
 class RelayDock : public QWidget {
 	Q_OBJECT
@@ -120,9 +121,16 @@ private:
 	bool routeChangeAllowed();
 	void offerEncoderTune();
 	QStringList encoderTuneChanges(const dsr_encoder_settings &current) const;
-	void restoreRoute();
-	void openSettings();
-	void openAddDialog();
+	/* chosen: the user picked direct, rather than a sign-out sending it
+	 * there. */
+	void restoreRoute(bool chosen);
+	void routeWhenExpected(State state);
+	bool streamGoesToDestination() const;
+	/* Over the given window, or over the dock when none is given. */
+	void openSettings(QWidget *over = nullptr);
+	void openSignIn(QWidget *over);
+	void openAccount(QWidget *over);
+	void openAddDialog(QWidget *over = nullptr);
 	/* In relay-dock-direct.cpp: opens the Premium window from the dock or
 	 * from Stream Suite through the bridge, one window at a time. */
 	void openPremium();
@@ -174,7 +182,9 @@ private:
 	/* Hand the account's credentials to the dual format side, which makes
 	 * its own request from the output's thread. */
 	void pushLadderAuth();
-	void openEditDialog(const QString &destinationId);
+	void openEditDialog(const QString &destinationId, QWidget *over = nullptr);
+	/* Asks first, then removes the destination and the key kept for it. */
+	void removeDestination(const QString &id, QWidget *over);
 
 	/* Implemented in relay-dock-direct.cpp. */
 	void buildDirectPage();
@@ -203,6 +213,7 @@ private:
 	RelayStatus *status;
 	AitumBridge *aitumBridge = nullptr;
 	QPointer<PremiumDialog> premiumDialog;
+	QPointer<SignInDialog> signInDialog;
 
 	/* header */
 	QLabel *statusPill;
@@ -322,4 +333,7 @@ private:
 	 * one, which would otherwise apply the route and ask about the
 	 * encoder once per click. */
 	bool routeRequestPending = false;
+
+	/* Stream Suite's stream was routed for this sign-in, or tried. */
+	bool autoRouteTried = false;
 };

@@ -23,6 +23,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QChar>
 #include <QHash>
 #include <QImage>
+#include <QLabel>
 #include <QPainter>
 #include <QPen>
 
@@ -171,5 +172,14 @@ QPixmap dsrPlatformMark(const QString &key, int side, qreal ratio)
 	painter.end();
 
 	cache.insert(cacheKey, mark);
+	return mark;
+}
+
+QLabel *dsrMakePlatformMarkLabel(const QString &key, int side, qreal ratio)
+{
+	QLabel *mark = new QLabel;
+	mark->setObjectName(QStringLiteral("platformMark"));
+	mark->setPixmap(dsrPlatformMark(key, side, ratio));
+	mark->setFixedSize(side, side);
 	return mark;
 }

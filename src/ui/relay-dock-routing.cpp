@@ -32,6 +32,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "../relay-limits.h"
 #include "../relay-output.h"
+#include "../aitum-bridge.hpp"
+#include "../relay-destinations.hpp"
 #include "../vertical-canvas.hpp"
 #include "dsr-ui-common.hpp"
 
@@ -207,10 +209,23 @@ bool RelayDock::routeChangeAllowed()
 	return false;
 }
 
+namespace {
+
+/* Why OBS's stream is not on the relay, kept so Stream Suite puts it back only
+ * when that is what the user would expect. */
+const char *const kDirectByChoice = "route_direct_by_choice";
+const char *const kDirectForSignOut = "route_direct_for_sign_out";
+
+} // namespace
+
 void RelayDock::routeToRelay()
 {
 	if (!routeChangeAllowed())
 		return;
+
+	for (const char *flag : {kDirectByChoice, kDirectForSignOut})
+		if (dsrReadFlag(flag))
+			dsrWriteFlag(flag, false);
 
 	if (targetUsable()) {
 		applyRoute();
@@ -295,12 +310,58 @@ void RelayDock::offerEncoderTune()
 	dsr_encoder_write(limits.video_kbps, current.advanced ? limits.keyint_sec : -1);
 }
 
-void RelayDock::restoreRoute()
+void RelayDock::restoreRoute(bool chosen)
 {
 	if (!routeChangeAllowed())
 		return;
 
 	dsr_route_restore();
+	dsrWriteFlag(chosen ? kDirectByChoice : kDirectForSignOut, true);
 	dsr_stream_watch_clear();
 	refreshUi();
+}
+
+/* Inside Stream Suite the relay is the product, so a signed-in account with
+ * destinations has OBS's stream routed without a click, once per sign-in.
+ * Not when it was sent direct on purpose, and not when it goes to a platform
+ * no destination is on, which routing would quietly drop. A stream that went
+ * direct only because of a sign-out goes back either way. */
+void RelayDock::routeWhenExpected(State state)
+{
+	if (state != State::NotRouted || autoRouteTried || routeRequestPending || !dsrInStreamSuite() ||
+	    streamPhase() != StreamPhase::Idle || dsrReadFlag(kDirectByChoice))
+		return;
+	if (!dsrReadFlag(kDirectForSignOut) && !streamGoesToDestination())
+		return;
+	autoRouteTried = true;
+	/* Queued, because this runs inside refreshUi and routing can ask about
+	 * the encoder in a window of its own. */
+	QMetaObject::invokeMethod(
+		this,
+		[this]() {
+			if (computeState() != State::NotRouted || streamPhase() != StreamPhase::Idle)
+				return;
+			obs_log(LOG_INFO, "Stream Suite: stream routed to the relay for the signed-in account");
+			routeToRelay();
+		},
+		Qt::QueuedConnection);
+}
+
+/* OBS's stream points nowhere yet, or at a platform a destination already
+ * carries. */
+bool RelayDock::streamGoesToDestination() const
+{
+	char *current = dsr_route_current_server();
+	const QString server = QString::fromUtf8(current ? current : "").trimmed();
+	bfree(current);
+	if (server.isEmpty())
+		return true;
+	const QString platform = AitumBridge::ingestPlatform(server);
+	if (platform.isEmpty())
+		return false;
+	for (const DsrDestination &dest : destinations->list()) {
+		if (dest.enabled && dest.platform == platform)
+			return true;
+	}
+	return false;
 }

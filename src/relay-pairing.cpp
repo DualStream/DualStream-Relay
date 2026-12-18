@@ -33,10 +33,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <obs-module.h>
 #include <plugin-support.h>
 
-void RelayAuth::startPairing()
+void RelayAuth::startPairing(bool showPage)
 {
 	if (pairing())
 		return;
+	showPairingPage = showPage;
 
 	QJsonObject body;
 	body.insert(QStringLiteral("client"), QStringLiteral("obs-dualstream-relay"));
@@ -70,8 +71,13 @@ void RelayAuth::startPairing()
 			QDateTime::currentMSecsSinceEpoch() + (expires > 0 ? expires * 1000 : kDefaultPairingWindowMs);
 
 		pollTimer.start();
-		QDesktopServices::openUrl(QUrl(verifyUrl));
+		if (showPairingPage) {
+			obs_log(LOG_INFO, "sign-in page opened in the browser");
+			QDesktopServices::openUrl(QUrl(verifyUrl));
+		}
 		emit pairingChanged();
+		if (!pendingSession.isEmpty())
+			approveOwnCode();
 	});
 }
 
@@ -126,6 +132,11 @@ void RelayAuth::finishPairing(bool ok, const QString &errorKey)
 	userCode.clear();
 	verifyUrl.clear();
 	pollInFlight = false;
+	dropSignIn();
+	if (ok)
+		obs_log(LOG_INFO, "signed in from the %s", showPairingPage ? "browser" : "sign-in window");
+	else
+		obs_log(LOG_INFO, "sign-in did not finish (%s)", errorKey.toUtf8().constData());
 	emit pairingChanged();
 	emit pairingFinished(ok, errorKey);
 }
@@ -139,5 +150,6 @@ void RelayAuth::cancelPairing()
 	userCode.clear();
 	verifyUrl.clear();
 	pollInFlight = false;
+	dropSignIn();
 	emit pairingChanged();
 }

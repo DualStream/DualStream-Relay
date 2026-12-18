@@ -23,6 +23,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QPixmap>
 #include <QString>
 
+class QLabel;
+
 /* Platform artwork and naming, shared by the destination rows in the dock and
  * the connected-account rows in the add dialog, so a platform looks and reads
  * the same wherever it appears. */
@@ -37,6 +39,11 @@ QString dsrPlatformName(const QString &platform);
 /* Rounded brand square with the platform's logo centered on it, rendered at
  * the display's pixel ratio. An empty key gets a neutral broadcast mark. */
 QPixmap dsrPlatformMark(const QString &key, int side, qreal ratio);
+
+/* The mark on a label exactly its size. The label is named platformMark, which
+ * the shared style sheet keeps clear of the margin a theme gives labels: that
+ * margin is what cropped the mark top and bottom. */
+QLabel *dsrMakePlatformMarkLabel(const QString &key, int side, qreal ratio);
 
 /* An account label with the platform prefix the server puts on it removed.
  * Beside the platform's own logo, "twitch - gooneysaint" says twitch twice.

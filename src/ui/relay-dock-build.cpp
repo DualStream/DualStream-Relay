@@ -24,7 +24,6 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <QApplication>
 #include <QClipboard>
-#include <QDesktopServices>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -32,7 +31,6 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
-#include <QUrl>
 #include <QVBoxLayout>
 
 #include "../aitum-bridge.hpp"
@@ -49,18 +47,17 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	aitumBridge = new AitumBridge(auth, destinations, status, this);
 	connect(aitumBridge, &AitumBridge::purchaseRequested, this, &RelayDock::openPremium);
 	connect(aitumBridge, &AitumBridge::routeRequested, this, &RelayDock::routeToRelay);
-	/* The dock's own sign-in, or the page of one already waiting brought
-	 * back up, since closing it in the browser leaves nothing else to
-	 * reopen it from. */
+	connect(aitumBridge, &AitumBridge::addDestinationRequested, this, &RelayDock::openAddDialog);
+	connect(aitumBridge, &AitumBridge::editDestinationRequested, this, &RelayDock::openEditDialog);
+	connect(aitumBridge, &AitumBridge::removeDestinationRequested, this, &RelayDock::removeDestination);
+	connect(aitumBridge, &AitumBridge::settingsRequested, this, &RelayDock::openSettings);
+	connect(aitumBridge, &AitumBridge::accountRequested, this, &RelayDock::openAccount);
+	connect(aitumBridge, &AitumBridge::directRequested, this, [this]() { restoreRoute(false); });
+	/* Stream Suite signs in with OBS's own window, so nothing opens a
+	 * browser unless the browser is what was chosen there. */
 	connect(aitumBridge, &AitumBridge::signInRequested, this, [this]() {
-		if (auth->signedIn())
-			return;
-		if (auth->pairing()) {
-			QDesktopServices::openUrl(QUrl(auth->pairingUrl()));
-			return;
-		}
-		pairingError.clear();
-		auth->startPairing();
+		if (!auth->signedIn())
+			openSignIn(static_cast<QWidget *>(obs_frontend_get_main_window()));
 	});
 
 	QVBoxLayout *root = new QVBoxLayout(this);
@@ -84,7 +81,7 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 
 	gearButton = new DsrIconButton(DsrIconButton::Glyph::Settings);
 	gearButton->setToolTip(dsrText("Dock.Settings"));
-	connect(gearButton, &QAbstractButton::clicked, this, &RelayDock::openSettings);
+	connect(gearButton, &QAbstractButton::clicked, this, [this]() { openSettings(); });
 	header->addWidget(gearButton);
 	root->addLayout(header);
 
@@ -192,7 +189,7 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	 * were the widest thing in the footer and said nothing extra. */
 	addButton = new DsrIconButton(DsrIconButton::Glyph::Plus);
 	addButton->setToolTip(dsrText("Footer.AddDestination"));
-	connect(addButton, &QAbstractButton::clicked, this, &RelayDock::openAddDialog);
+	connect(addButton, &QAbstractButton::clicked, this, [this]() { openAddDialog(); });
 	footerLayout->addWidget(addButton);
 	footerLayout->addStretch();
 	countLabel = new QLabel;
@@ -231,6 +228,7 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 
 	connect(auth, &RelayAuth::stateChanged, this, [this]() {
 		pushLadderAuth();
+		autoRouteTried = false;
 		/* The target belongs to whoever was signed in when it was
 		 * fetched. Dropping it here is what makes the next fetch
 		 * happen at all: the refresh below only re-reads a target it
@@ -309,6 +307,10 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	connect(tick, &QTimer::timeout, this, &RelayDock::refreshTick);
 
 	setStyleSheet(dsrRelayStyleSheet());
+	/* Stream Suite fills its docks with the panel colour. Unfilled, this
+	 * one would show the darker window behind it. */
+	if (dsrInStreamSuite())
+		setAutoFillBackground(true);
 	setMinimumWidth(260);
 	refreshUi();
 }

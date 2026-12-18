@@ -119,6 +119,7 @@ void RelayDock::refreshUi()
 						       : "Aitum.SignIn";
 	aitumBridge->setReady(canRelay, canRelay ? QString() : dsrText(whyNot), dsr_route_is_relay(),
 			      state == State::Lapsed);
+	routeWhenExpected(state);
 
 	/* What the next stream's output must carry. Read by the relay service
 	 * when OBS sets the stream up, before any output exists. */
@@ -438,18 +439,18 @@ void RelayDock::refreshAll()
 	refreshUi();
 }
 
-void RelayDock::openSettings()
+void RelayDock::openSettings(QWidget *over)
 {
-	SettingsDialog dialog(auth, status, this);
+	SettingsDialog dialog(auth, status, over ? over : this);
 	connect(&dialog, &SettingsDialog::routeRequested, this, &RelayDock::routeToRelay);
-	connect(&dialog, &SettingsDialog::restoreRequested, this, &RelayDock::restoreRoute);
+	connect(&dialog, &SettingsDialog::restoreRequested, this, [this]() { restoreRoute(true); });
 	dialog.exec();
 	refreshUi();
 }
 
-void RelayDock::openAddDialog()
+void RelayDock::openAddDialog(QWidget *over)
 {
-	DestinationDialog dialog(auth, destinations, this);
+	DestinationDialog dialog(auth, destinations, over ? over : this);
 	dialog.exec();
 	destinations->refresh();
 }
@@ -481,12 +482,12 @@ void RelayDock::resizeEvent(QResizeEvent *event)
 	}
 }
 
-void RelayDock::openEditDialog(const QString &destinationId)
+void RelayDock::openEditDialog(const QString &destinationId, QWidget *over)
 {
 	for (const DsrDestination &dest : destinations->list()) {
 		if (dest.id != destinationId)
 			continue;
-		DestinationDialog dialog(auth, destinations, dest, this);
+		DestinationDialog dialog(auth, destinations, dest, over ? over : this);
 		dialog.exec();
 		destinations->refresh();
 		return;

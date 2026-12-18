@@ -27,12 +27,16 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QSet>
 #include <QString>
 #include <QVector>
+#include <QWidget>
+
+#include <functional>
 
 #include <obs-frontend-api.h>
 
 class RelayAuth;
 class RelayDestinations;
 class RelayStatus;
+class UplinkTest;
 struct DsrDestination;
 
 /* The relay as a destination type inside Aitum Stream Suite.
@@ -53,9 +57,10 @@ struct DsrDestination;
  *                           out bool sign_in, out bool route), routed
  *                           while OBS's own stream output points at the
  *                           relay; icon is the path of DualStream's mark and
- *                           page the address of the account's page on the
- *                           website, which Stream Suite shows as its
- *                           DualStream tab; purchase is true when the
+ *                           page the website page Stream Suite shows as its
+ *                           DualStream tab: the account's page when signed
+ *                           in, the page about the relay in Stream Suite
+ *                           when not; purchase is true when the
  *                           account is signed in without a subscription;
  *                           sign_in is true while no account is signed in;
  *                           route is true when the account can relay, OBS's
@@ -98,8 +103,48 @@ struct DsrDestination;
  *                          routed is true when that was started, and status
  *                          reports routed once it is done; false when status
  *                          has route false.
+ *   dualstream_relay_account(out bool paid, out string account,
+ *                            out string plan, out int trial_days,
+ *                            out string uplink_state, out int uplink_kbps,
+ *                            out bool uplink_open, out int uplink_at),
+ *                            account is the signed-in email; plan is free,
+ *                            trial or premium, empty while signed out or
+ *                            not yet known; trial_days the free days a
+ *                            new subscription would start with. The upload
+ *                            reading is the last one taken: uplink_kbps
+ *                            what the line carried, a floor of it when
+ *                            uplink_open, at unix seconds uplink_at, 0 for
+ *                            none; uplink_state is none, testing, done or
+ *                            unavailable (a test could not be had, and the
+ *                            reading before it still stands).
+ *   dualstream_relay_uplink_test(in int target_kbps, out bool started),
+ *                               measures the upload against what the
+ *                               outputs need, with no sign-in: about seven
+ *                               seconds, under 8 MB. Refused while a test
+ *                               runs or OBS streams or records, and stopped
+ *                               when either starts.
+ *   dualstream_relay_sign_out(out bool done)
+ *   dualstream_relay_add_destination(out bool opened)
+ *   dualstream_relay_edit_destination(in string id, out bool opened)
+ *   dualstream_relay_remove_destination(in string id, out bool asked), asks
+ *                                      before it removes anything
+ *   dualstream_relay_open_settings(out bool opened), DualStream's settings:
+ *                                  disconnect protection, standby screen,
+ *                                  limits
+ *       Each of these four opens DualStream's own window over OBS's, and
+ *       answers false while no account is signed in.
+ *   dualstream_relay_manage_account(out bool opened), the account page in
+ *                                   the system browser, signed in
+ *   dualstream_relay_handoff(out bool started), asks for an address that
+ *                            signs a browser in to this account once,
+ *                            within a minute, and raises
+ *                            dualstream_relay_handoff_ready with it. For
+ *                            Stream Suite's DualStream tab, whose browser
+ *                            has its own sign-in.
  *   signal dualstream_relay_changed(), raised when any of the above would
  *   answer differently
+ *   signal dualstream_relay_handoff_ready(string url), the address asked
+ *   for, or the plain account page when none could be had
  *
  * An output's state is one of off, unsupported, unavailable, pending, stopped,
  * waiting, connecting, live or error. Waiting, connecting and live are the
@@ -117,6 +162,11 @@ public:
 	 * account is signed in without a subscription. */
 	void setReady(bool ready, const QString &reason, bool routed, bool purchase);
 
+	/* The platform an ingest server belongs to, named the way destinations
+	 * name it, for the platforms the relay streams to. Empty for any other
+	 * server. */
+	static QString ingestPlatform(const QString &server);
+
 signals:
 	/* Stream Suite's Get Premium button was pressed. The dock owns the
 	 * Premium window and opens it. */
@@ -125,6 +175,15 @@ signals:
 	 * it does for its own. */
 	void signInRequested();
 	void routeRequested();
+	/* DualStream's own windows, opened over the given one. */
+	void addDestinationRequested(QWidget *over);
+	void editDestinationRequested(const QString &id, QWidget *over);
+	void removeDestinationRequested(const QString &id, QWidget *over);
+	void settingsRequested(QWidget *over);
+	void accountRequested(QWidget *over);
+	/* Stream Suite with nobody signed in: OBS's stream should go back to
+	 * where it went before the relay. */
+	void directRequested();
 
 private:
 	struct Output {
@@ -151,6 +210,19 @@ private:
 		bool operator==(const Row &other) const;
 	};
 
+	struct Account {
+		bool paid = false;
+		QString email;
+		QString plan;
+		int trialDays = 0;
+		QString uplinkState;
+		uint32_t uplinkKbps = 0;
+		bool uplinkOpen = false;
+		qint64 uplinkAt = 0;
+
+		bool operator==(const Account &other) const;
+	};
+
 	struct Snapshot {
 		bool ready = false;
 		bool routed = false;
@@ -164,9 +236,17 @@ private:
 		QString page;
 		QString scope;
 		QHash<QString, QPair<QString, QString>> states;
+		Account account;
 
 		bool operator==(const Snapshot &other) const;
 	};
+
+	/* libobs cannot take a proc back once it is added, so they are added
+	 * once and find the bridge through this, cleared when the bridge goes.
+	 * A call that comes in after that is answered as though the relay were
+	 * unavailable. */
+	static QMutex bridgeMutex;
+	static AitumBridge *liveBridge;
 
 	static void onStatus(void *data, calldata_t *cd);
 	static void onSyncOutputs(void *data, calldata_t *cd);
@@ -194,10 +274,33 @@ private:
 	/* In aitum-bridge-rows.cpp: row state for Stream Suite's relayed outputs
 	 * and for the account's destinations under its built-in stream. */
 	QPair<QString, QString> stateOf(const QString &id) const;
+	/* Twitch only takes the relay from the connected Twitch account, so a
+	 * Twitch stream key in Stream Suite is never sent to the server. */
+	static bool isTwitchIngest(const QString &server);
+	const DsrDestination *twitchAccount() const;
 	QVector<Row> buildRows(const QString &mobileCanvas) const;
 	QPair<QString, QString> rowState(const DsrDestination &dest) const;
 	void takeSetDestination(const QString &id, bool enabled);
 	static QString refusalText(const QString &code);
+
+	/* In aitum-bridge-account.cpp: the account and upload for Stream
+	 * Suite's Outputs dock, and DualStream's windows it opens. */
+	static void addAccountProcs(proc_handler_t *ph);
+	static void onAccount(void *data, calldata_t *cd);
+	static void onUplinkTest(void *data, calldata_t *cd);
+	static void onSignOut(void *data, calldata_t *cd);
+	static void onAddDestination(void *data, calldata_t *cd);
+	static void onEditDestination(void *data, calldata_t *cd);
+	static void onRemoveDestination(void *data, calldata_t *cd);
+	static void onOpenSettings(void *data, calldata_t *cd);
+	static void onManageAccount(void *data, calldata_t *cd);
+	static void onHandoff(void *data, calldata_t *cd);
+	/* Queued to the UI thread while an account is signed in; false, and
+	 * nothing queued, when none is. */
+	static bool whenSignedIn(std::function<void(AitumBridge *)> act);
+	Account accountView() const;
+	void refreshAccount();
+	void offerDirect();
 
 	/* In aitum-bridge-sync.cpp: bringing each output's destination in line
 	 * with what Stream Suite last said. */
@@ -217,6 +320,13 @@ private:
 	RelayAuth *auth;
 	RelayDestinations *destinations;
 	RelayStatus *status;
+	UplinkTest *uplink;
+
+	/* From the website, read again on sign-in and whenever the dock finds
+	 * the subscription changed. */
+	bool paid = false;
+	QString plan;
+	int trialDays = 0;
 
 	bool ready = false;
 	QString reason;
