@@ -122,6 +122,7 @@ target_sources(
     src/ui/dsr-platform-mark.cpp
     src/ui/dsr-source-icon.cpp
     src/ui/dsr-ui-common.cpp
+    src/ui/dsr-ui-styles.cpp
     src/ui/dsr-widgets.cpp
     src/ui/relay-dock.cpp
     src/ui/relay-dock-build.cpp

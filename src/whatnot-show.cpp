@@ -27,6 +27,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "encoder-choice.hpp"
 #include "relay-limits.h"
+#include "uplink-test.hpp"
 #include "vertical-audio.hpp"
 #include "vertical-canvas.hpp"
 
@@ -112,6 +113,7 @@ bool WhatnotShow::start(const QString &server, const QString &bearerToken, const
 	signal_handler_connect(handler, "stop", onOutputStop, this);
 
 	stopWanted = false;
+	UplinkTest::stopForOutput();
 	if (!obs_output_start(output)) {
 		const char *reason = obs_output_get_last_error(output);
 		obs_log(LOG_WARNING, "whatnot show failed to start: %s", reason ? reason : "no reason given");

@@ -275,19 +275,6 @@ QString dsrSharedStyleSheet()
 #statusPill[state="warn"]      { color: #E8981C; background: rgba(245, 158, 11, 38); }
 #statusPill[state="error"]     { color: #F87171; background: rgba(239, 68, 68, 38); }
 
-/* Destructive action, wherever one is offered. */
-#endButton {
-	background: rgba(239, 68, 68, 26);
-	color: #F87171;
-	border: none;
-	border-radius: 8px;
-	padding: 7px 14px;
-	font-weight: 500;
-	font-size: 12px;
-}
-#endButton:hover   { background: rgba(239, 68, 68, 48); }
-#endButton:pressed { background: rgba(239, 68, 68, 66); }
-
 /* One rounded surface per topic in a settings dialog. */
 #settingsCard {
 	border-radius: 10px;
@@ -338,24 +325,10 @@ QPushButton#linkButton {
 	padding: 0;
 	margin: 0;
 	min-height: 0;
-	color: #F3490E;
 	font-size: 12px;
 }
 QPushButton#linkButton:hover { text-decoration: underline; }
 QPushButton#linkButton:disabled { color: #8A8A8A; }
-
-#primaryButton {
-	background-color: #F3490E;
-	color: #FFFFFF;
-	border: none;
-	border-radius: 8px;
-	padding: 8px 16px;
-	font-weight: 500;
-	font-size: 13px;
-}
-#primaryButton:hover   { background-color: #FF5A1F; }
-#primaryButton:pressed { background-color: #D63F0C; }
-#primaryButton:disabled { background-color: rgba(243, 73, 14, 80); color: rgba(255, 255, 255, 120); }
 
 QScrollArea { background: transparent; }
 QScrollArea > QWidget > QWidget { background: transparent; }
@@ -365,12 +338,6 @@ QScrollBar::handle:vertical:hover { background: rgba(128, 128, 128, 130); }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 )");
-	/* Stream Suite fills only the cards of its Outputs panel, one of which
-	 * is each relay destination. The destination rows here take that same
-	 * fill and the rest sit flat on the window. */
-	if (dsrInStreamSuite())
-		sheet += QStringLiteral(
-			"#settingsCard, #accountRow, #accountRow[added=\"true\"] { background: transparent; }\n"
-			"#destRow { background: rgba(127, 127, 127, 20); border-radius: 6px; }\n");
+	sheet += dsrInStreamSuite() ? dsrSuiteStyleSheet() : dsrBrandStyleSheet();
 	return sheet;
 }

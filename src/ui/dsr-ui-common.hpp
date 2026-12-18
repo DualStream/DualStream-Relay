@@ -82,3 +82,10 @@ void dsrWriteFlag(const char *key, bool value);
 
 /* Style rules shared by every dock: scroll bars, muted and body text. */
 QString dsrSharedStyleSheet();
+
+/* The buttons and state colours of the shared sheet: DualStream's own, or
+ * Aitum Stream Suite's when the plugin runs inside it. The relay dock adds
+ * the suite's colours for its banner and destination states. */
+QString dsrBrandStyleSheet();
+QString dsrSuiteStyleSheet();
+QString dsrSuiteRelayStyleSheet();

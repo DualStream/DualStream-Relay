@@ -20,6 +20,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "dsr-widgets.hpp"
 
+#include "dsr-ui-common.hpp"
+
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
@@ -58,22 +60,33 @@ void DsrSwitch::paintEvent(QPaintEvent *)
 	QPainter painter(this);
 	painter.setRenderHint(QPainter::Antialiasing, true);
 
+	/* Inside Stream Suite the switch is the suite's own: its size, the
+	 * theme's highlight for on and its mid tone for off, faded when
+	 * disabled. */
+	static const bool suite = dsrInStreamSuite();
 	const QColor fg = palette().color(QPalette::Text);
-	const qreal h = 18.0;
-	const qreal w = 32.0;
+	const qreal h = suite ? 16.0 : 18.0;
+	const qreal w = suite ? 30.0 : 32.0;
 	const qreal y = (height() - h) / 2.0;
 	const QRectF track(0.5, y, w, h);
 
-	QColor trackColor = isChecked() ? kSwitchOn : tint(fg, hovered ? 60 : 42);
-	if (!isEnabled())
-		trackColor.setAlpha(40);
+	QColor trackColor;
+	if (suite) {
+		trackColor = palette().color(isChecked() ? QPalette::Highlight : QPalette::Mid);
+		if (!isEnabled())
+			painter.setOpacity(0.4);
+	} else {
+		trackColor = isChecked() ? kSwitchOn : tint(fg, hovered ? 60 : 42);
+		if (!isEnabled())
+			trackColor.setAlpha(40);
+	}
 	painter.setPen(Qt::NoPen);
 	painter.setBrush(trackColor);
 	painter.drawRoundedRect(track, h / 2.0, h / 2.0);
 
 	const qreal knob = h - 4.0;
 	const qreal knobX = isChecked() ? track.right() - knob - 2.0 : track.left() + 2.0;
-	painter.setBrush(isEnabled() ? QColor(0xFF, 0xFF, 0xFF) : QColor(0xC8, 0xC8, 0xC8));
+	painter.setBrush(isEnabled() || suite ? QColor(0xFF, 0xFF, 0xFF) : QColor(0xC8, 0xC8, 0xC8));
 	painter.drawEllipse(QRectF(knobX, y + 2.0, knob, knob));
 }
 

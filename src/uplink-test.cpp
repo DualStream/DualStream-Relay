@@ -35,7 +35,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "ladder-srt.h"
 #include "relay-auth.hpp"
 #include "relay-http.hpp"
+#include "relay-output.h"
 #include "uplink-probe.h"
+#include "vertical-canvas.hpp"
+#include "whatnot-link.hpp"
 
 namespace {
 
@@ -46,9 +49,19 @@ constexpr uint32_t kMinTargetKbps = 2000;
 constexpr uint32_t kMaxTargetKbps = 8000;
 
 /* A relayed stream's own probe reading arrives from its output's thread and
- * finds the test through this. */
+ * finds the test through this, as do the outputs that stop it. */
 QMutex liveMutex;
 UplinkTest *liveTest = nullptr;
+
+/* Any plugin's stream that has connected, OBS raising no event for most. */
+bool enumStreaming(void *param, obs_output_t *output)
+{
+	if ((obs_output_get_flags(output) & OBS_OUTPUT_SERVICE) && obs_output_active(output)) {
+		*static_cast<bool *>(param) = true;
+		return false;
+	}
+	return true;
+}
 
 QString configPath()
 {
@@ -119,7 +132,7 @@ UplinkTest::Reading UplinkTest::reading() const
 
 bool UplinkTest::start(uint32_t targetKbps)
 {
-	if (current.state == State::Testing || obs_frontend_streaming_active() || obs_frontend_recording_active())
+	if (current.state == State::Testing || lineInUse())
 		return false;
 	joinWorker();
 
@@ -212,6 +225,27 @@ void UplinkTest::record(uint32_t kbps, bool open)
 		return;
 	current = kept;
 	emit changed();
+}
+
+bool UplinkTest::lineInUse()
+{
+	/* OBS's stream holds the line from its first connect attempt, before
+	 * the frontend calls it active. */
+	if (dsr_stream_output_engaged() || obs_frontend_streaming_active() || obs_frontend_recording_active())
+		return true;
+	const VerticalCanvas *canvas = VerticalCanvas::instance();
+	if ((canvas && canvas->publishing()) || dsrWhatnotUsesMobileCanvas())
+		return true;
+	bool streaming = false;
+	obs_enum_outputs(enumStreaming, &streaming);
+	return streaming;
+}
+
+void UplinkTest::stopForOutput()
+{
+	const QMutexLocker lock(&liveMutex);
+	if (liveTest && liveTest->current.state == State::Testing)
+		liveTest->stop();
 }
 
 void UplinkTest::stop()

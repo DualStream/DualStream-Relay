@@ -36,6 +36,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "relay-limits.h"
 #include "relay-output.h"
 #include "uplink-law.h"
+#include "uplink-test.hpp"
 #include "vertical-audio.hpp"
 
 namespace {
@@ -253,6 +254,7 @@ bool VerticalCanvas::startOutput(const QString &server, const QString &key, bool
 	 * part of starting, so recording the kind any earlier loses it. */
 	directPublish = !srt;
 
+	UplinkTest::stopForOutput();
 	if (!obs_output_start(output)) {
 		obs_log(LOG_WARNING, "portrait output failed to start: %s", obs_output_get_last_error(output));
 		releaseOutput();
