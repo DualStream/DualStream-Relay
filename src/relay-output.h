@@ -27,11 +27,6 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 extern "C" {
 #endif
 
-/* Host substring that identifies a relay ingest URL. The authoritative
- * server URL comes from the ingest-target API response; this is only used
- * to recognize whether the current profile already points at the relay. */
-#define DSR_INGEST_HOST "ingest.dualstream.gg"
-
 /* Name of the entry in OBS's services.json. When the user has selected it,
  * routing keeps them on it and only fills in the key, rather than dropping
  * them back to Custom. That entry can only ever carry RTMPS: OBS resolves its
@@ -188,11 +183,21 @@ char *dsr_get_connected_account(void);
  * start that fails before the output takes the service never sets it.
  *
  * dsr_stream_last_stop reports the most recent abnormal stop; the error
- * string is bstrdup()d for the caller and may be NULL. */
+ * string is bstrdup()d for the caller and may be NULL.
+ *
+ * dsr_stream_reconnects counts the times a relay publish, this output's or
+ * the portrait one, lost its connection or got it back. The portrait output
+ * adds its own with dsr_stream_note_reconnect, from any thread. */
 void dsr_stream_watch_arm(void);
 void dsr_stream_watch_disarm(void);
 void dsr_stream_watch_clear(void);
 bool dsr_stream_output_engaged(void);
+void dsr_stream_note_reconnect(void);
+long dsr_stream_reconnects(void);
+
+/* Whether OBS's own stream is on the relay or connecting to it. The frontend
+ * only calls it streaming once it got through. */
+bool dsr_stream_on_relay(void);
 bool dsr_stream_last_stop(int *code, char **error);
 
 #ifdef __cplusplus

@@ -26,6 +26,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <util/dstr.h>
 #include <plugin-support.h>
 
+#include "relay-host.h"
 #include "relay-output.h"
 #include "relay-profile.h"
 
@@ -89,7 +90,7 @@ bool dsr_profile_service_names_relay(void)
 	} else {
 		obs_data_t *settings = obs_data_get_obj(file, "settings");
 		const char *server = settings ? obs_data_get_string(settings, "server") : NULL;
-		relay = server && strstr(server, DSR_INGEST_HOST) != NULL;
+		relay = dsr_ingest_is_relay(server);
 		obs_data_release(settings);
 	}
 

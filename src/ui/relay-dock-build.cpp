@@ -24,6 +24,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -31,9 +32,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include "../aitum-bridge.hpp"
+#include "../relay-update.hpp"
 #include "../vertical-canvas.hpp"
 #include "dsr-ui-common.hpp"
 #include "dsr-widgets.hpp"
@@ -44,6 +47,7 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	auth = new RelayAuth(this);
 	destinations = new RelayDestinations(auth, this);
 	status = new RelayStatus(auth, this);
+	updates = new UpdateCheck(auth, this);
 	aitumBridge = new AitumBridge(auth, destinations, status, this);
 	connect(aitumBridge, &AitumBridge::purchaseRequested, this, &RelayDock::openPremium);
 	connect(aitumBridge, &AitumBridge::routeRequested, this, &RelayDock::routeToRelay);
@@ -53,7 +57,9 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	connect(aitumBridge, &AitumBridge::settingsRequested, this, &RelayDock::openSettings);
 	connect(aitumBridge, &AitumBridge::accountRequested, this, &RelayDock::openAccount);
 	connect(aitumBridge, &AitumBridge::directRequested, this, [this]() { restoreRoute(false); });
-	/* Stream Suite signs in with OBS's own window, so nothing opens a
+	connect(aitumBridge, &AitumBridge::mobileStartRequested, this, &RelayDock::startMobile);
+	connect(aitumBridge, &AitumBridge::mobileStopRequested, this, &RelayDock::stopMobile);
+	/* Aitum's plugins sign in with OBS's own window, so nothing opens a
 	 * browser unless the browser is what was chosen there. */
 	connect(aitumBridge, &AitumBridge::signInRequested, this, [this]() {
 		if (!auth->signedIn())
@@ -174,6 +180,20 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 
 	buildDirectPage();
 
+	/* A stack asks for the height of its tallest page, hidden ones too, and
+	 * a docked widget is never made shorter than that. Only the page on show
+	 * is measured, so the list can shrink down to its scroll area. */
+	const auto measureShownPage = [this]() {
+		for (int i = 0; i < stack->count(); i++) {
+			QWidget *page = stack->widget(i);
+			const bool shown = page == stack->currentWidget();
+			page->setSizePolicy(QSizePolicy::Preferred,
+					    shown ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+		}
+	};
+	connect(stack, &QStackedWidget::currentChanged, this, measureShownPage);
+	measureShownPage();
+
 	root->addWidget(stack, 1);
 
 	summaryLabel = new QLabel;
@@ -202,6 +222,16 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	connect(endButton, &QPushButton::clicked, this, [this]() { endEverything(); });
 	footerLayout->addWidget(endButton);
 	root->addWidget(footer);
+
+	updateLink = dsrMakeLinkButton(QString());
+	updateLink->setVisible(false);
+	connect(updateLink, &QPushButton::clicked, this,
+		[]() { QDesktopServices::openUrl(QUrl(UpdateCheck::page())); });
+	connect(updates, &UpdateCheck::found, this, [this]() {
+		updateLink->setText(QString(dsrText("Update.Available")).arg(updates->version()));
+		updateLink->setVisible(true);
+	});
+	root->addWidget(updateLink);
 
 	connect(primaryButton, &QPushButton::clicked, this, [this]() {
 		switch (current) {
@@ -267,6 +297,8 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	 * that flag, so it is deliberately left alone here. */
 	connect(destinations, &RelayDestinations::changed, this, [this]() {
 		destOffline = false;
+		/* An edit made while live shows up in the session's answers. */
+		status->quicken();
 		refreshUi();
 	});
 	connect(destinations, &RelayDestinations::entitlementInactive, this, [this]() {
@@ -298,8 +330,13 @@ RelayDock::RelayDock(QWidget *parent) : QWidget(parent)
 	/* Whether the next stream carries dual format hangs on the vertical
 	 * canvas, which the vertical dock can turn on or off while this dock
 	 * is closed; the answer must be current when OBS sets a stream up. */
-	if (VerticalCanvas::instance())
+	if (VerticalCanvas::instance()) {
 		connect(VerticalCanvas::instance(), &VerticalCanvas::changed, this, &RelayDock::refreshUi);
+		/* Queued: the publish moves from inside refreshUi too, when a
+		 * destination it was waiting for turns up. */
+		connect(VerticalCanvas::instance(), &VerticalCanvas::relayPublishMoved, this,
+			&RelayDock::mobilePublishMoved, Qt::QueuedConnection);
+	}
 
 	/* Started by showEvent, so a dock the user has closed does no work. */
 	tick = new QTimer(this);

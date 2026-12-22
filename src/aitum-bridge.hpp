@@ -39,17 +39,23 @@ class RelayStatus;
 class UplinkTest;
 struct DsrDestination;
 
-/* The relay as a destination type inside Aitum Stream Suite.
+/* The relay as a destination type inside Aitum's plugins: Stream Suite,
+ * Vertical and Multistream.
  *
- * Stream Suite keeps its outputs and their settings. An output marked "Send
- * through DualStream Relay" is handed over here with its server, key and
- * canvas, and becomes a custom destination on this account: the stream goes
- * up once, like the rest of it, and the relay publishes that output. Its start
- * and stop buttons in Stream Suite turn the destination on and off.
+ * Each keeps its outputs and their settings. An output marked "Send through
+ * Aitum Relay" is handed over here with its server, key and canvas, and
+ * becomes a custom destination on this account: the stream goes up once, like
+ * the rest of it, and the relay publishes that output. Its start and stop
+ * buttons turn the destination on and off.
  *
- * The two plugins talk through OBS's global proc handler and one core signal,
- * so neither links against the other and each runs on its own:
+ * The plugins talk through OBS's global proc handler and one core signal, so
+ * neither links against the other and each runs on its own:
  *
+ *   dualstream_relay_client(in string name), said once by Vertical or
+ *                           Multistream after OBS has loaded its modules:
+ *                           it sends outputs through the relay, which then
+ *                           goes by Aitum Relay and shows its dock the
+ *                           first time
  *   dualstream_relay_status(out bool ready, out string reason,
  *                           out string mobile_canvas, out string notice,
  *                           out bool routed, out string icon,
@@ -73,19 +79,37 @@ struct DsrDestination;
  *                               not relayed. Stream Suite keeps outputs per
  *                               OBS profile and passes the profile as the
  *                               scope, so switching profiles never touches
- *                               another profile's rows. The other calls name
- *                               outputs of the scope last synced.
- *   dualstream_relay_start_output(in string id, out bool success)
- *   dualstream_relay_stop_output(in string id, out bool success)
- *   dualstream_relay_output_state(in string id, out string state,
- *                                 out string detail)
+ *                               another profile's rows; Vertical and
+ *                               Multistream each have scopes of their own.
+ *   dualstream_relay_start_output(in string id, in string scope,
+ *                                 out bool success)
+ *   dualstream_relay_stop_output(in string id, in string scope,
+ *                                out bool success)
+ *   dualstream_relay_output_state(in string id, in string scope,
+ *                                 out string state, out string detail)
+ *       With no scope these three mean the one last synced.
+ *   dualstream_relay_mobile(out string state, out string detail,
+ *                           out bool with_stream, out bool wanted), the
+ *                           mobile program on the relay: state is off,
+ *                           starting, live or stopping, detail why the last
+ *                           one ended by itself, with_stream true while OBS's
+ *                           own stream is on the relay and carries it, and
+ *                           wanted true when a destination that no Aitum
+ *                           output stands for takes it
+ *   dualstream_relay_mobile_start(out bool started), puts the mobile program
+ *                           on the relay by itself, whatever OBS's own
+ *                           stream is doing
+ *   dualstream_relay_mobile_stop(out bool stopped), false when OBS's own
+ *                           stream still carries it to other destinations
  *   dualstream_relay_destinations(out ptr destinations), an
  *                               obs_data_array_t the caller releases: this
- *                               account's destinations as rows for Stream
- *                               Suite's Outputs dock, each { id, label,
- *                               platform, canvas, canvas_name, enabled,
- *                               state, detail }. Those made from a Stream
- *                               Suite output are left out; it has its row.
+ *                               account's destinations as rows for the
+ *                               caller's dock, each { id, label, platform,
+ *                               canvas, canvas_name, enabled, switchable,
+ *                               state, detail }, switchable when it can be
+ *                               switched, edited and removed. Those made
+ *                               from an Aitum output are left out; it has
+ *                               its row.
  *   dualstream_relay_set_destination(in string id, in bool enabled,
  *                                    out bool success)
  *   dualstream_relay_purchase(out bool opened), opens DualStream's Premium
@@ -149,8 +173,8 @@ struct DsrDestination;
  *   for, or the plain account page when none could be had
  *
  * An output's state is one of off, unsupported, unavailable, pending, stopped,
- * waiting, connecting, live or error. Waiting, connecting and live are the
- * ones whose button shows as started. */
+ * waiting, connecting, live, error, covered or account. Waiting, connecting
+ * and live are the ones whose button shows as started. */
 class AitumBridge : public QObject {
 	Q_OBJECT
 
@@ -177,6 +201,9 @@ signals:
 	 * it does for its own. */
 	void signInRequested();
 	void routeRequested();
+	/* Aitum Vertical's Stream button. */
+	void mobileStartRequested();
+	void mobileStopRequested();
 	/* DualStream's own windows, opened over the given one. */
 	void addDestinationRequested(QWidget *over);
 	void editDestinationRequested(const QString &id, QWidget *over);
@@ -206,10 +233,23 @@ private:
 		QString canvas;
 		QString canvasName;
 		bool enabled = false;
+		bool mobile = false;
+		/* Its switch, edit and remove work: signed in, with a plan or
+		 * without one. */
+		bool switchable = false;
 		QString state;
 		QString detail;
 
 		bool operator==(const Row &other) const;
+	};
+
+	struct Mobile {
+		QString state;
+		QString detail;
+		bool withStream = false;
+		bool wanted = false;
+
+		bool operator==(const Mobile &other) const;
 	};
 
 	struct Account {
@@ -239,6 +279,7 @@ private:
 		QString scope;
 		QHash<QString, QPair<QString, QString>> states;
 		Account account;
+		Mobile mobile;
 
 		bool operator==(const Snapshot &other) const;
 	};
@@ -262,6 +303,8 @@ private:
 	static void onRoute(void *data, calldata_t *cd);
 	static void offer(calldata_t *cd, const char *answer, bool Snapshot::*offered, void (AitumBridge::*request)());
 	static void onStartStop(calldata_t *cd, bool start);
+	/* The output a call names, in the scope it names or the last synced. */
+	static QString askedKey(const Snapshot &snapshot, calldata_t *cd);
 	static void onFrontendEvent(enum obs_frontend_event event, void *data);
 
 	void takeOutputs(const QString &scope, const QHash<QString, Output> &incoming);
@@ -282,8 +325,21 @@ private:
 	const DsrDestination *twitchAccount() const;
 	QVector<Row> buildRows(const QString &mobileCanvas) const;
 	QPair<QString, QString> rowState(const DsrDestination &dest) const;
+	/* What a destination that is on waits for while nothing feeds it. An
+	 * empty state once something does. */
+	QPair<QString, QString> waitingFor(const DsrDestination &dest) const;
 	void takeSetDestination(const QString &id, bool enabled);
 	static QString refusalText(const QString &code);
+
+	/* In aitum-bridge-mobile.cpp: the mobile program by itself, and the
+	 * plugins that ask for it. */
+	static void addMobileProcs(proc_handler_t *ph);
+	static void onClient(void *data, calldata_t *cd);
+	static void onMobile(void *data, calldata_t *cd);
+	static void onMobileStart(void *data, calldata_t *cd);
+	static void onMobileStop(void *data, calldata_t *cd);
+	static Mobile mobileNow(bool &ready);
+	Mobile mobileView(const QVector<Row> &rows) const;
 
 	/* In aitum-bridge-account.cpp: the account and upload for Stream
 	 * Suite's Outputs dock, and DualStream's windows it opens. */
@@ -342,10 +398,10 @@ private:
 	/* Keyed by scope and output id together, joined by keyFor. */
 	QHash<QString, Output> outputs;
 	QString currentScope;
-	/* Stream Suite has sent its list since OBS opened, so a linked row for
-	 * an output missing from it is one to delete rather than one it has
-	 * yet to mention. */
-	bool suiteSynced = false;
+	/* The scopes sent since OBS opened, so a linked row for an output
+	 * missing from one of them is one to delete rather than one its plugin
+	 * has yet to mention. */
+	QSet<QString> syncedScopes;
 	/* Output id to destination id, for the account signed in now. */
 	QHash<QString, QString> links;
 	QString linksAccount;

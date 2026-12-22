@@ -25,7 +25,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <cstring>
 
+#include <QDockWidget>
 #include <QEventLoop>
+#include <QMainWindow>
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <QTimer>
@@ -33,9 +35,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <obs-module.h>
 #include <plugin-support.h>
 
+#include "../aitum-canvas.hpp"
 #include "../ladder.h"
 #include "../relay-output.h"
 #include "../relay-profile.h"
+#include "../relay-update.hpp"
 #include "../twitch-test.h"
 #include "../vertical-canvas.hpp"
 #ifdef DSR_LADDER_OUTPUT
@@ -85,6 +89,7 @@ void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
 			dsr_profile_clear_enhanced_broadcasting(true);
 		firstRunShow();
 		refreshAll();
+		updates->ask();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING: {
 		auth->ensureFreshToken();
@@ -141,12 +146,7 @@ void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
 			obs_log(LOG_WARNING, "refusing to start: %s",
 				wrongKey ? "the stream key is not this account's relay ingest"
 					 : "Twitch Test Mode cannot be applied on the RTMPS route");
-			QMetaObject::invokeMethod(
-				this,
-				[]() {
-					obs_frontend_streaming_stop();
-				},
-				Qt::QueuedConnection);
+			QMetaObject::invokeMethod(this, []() { obs_frontend_streaming_stop(); }, Qt::QueuedConnection);
 		} else {
 			startRefusal.clear();
 		}
@@ -172,20 +172,26 @@ void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPING:
 		/* The single most important call in the plugin: without it the
 		 * relay reads a stop as a connection drop and holds every
-		 * platform on the standby slate for the grace window. */
-		if (auth->signedIn())
+		 * platform on the standby slate for the grace window. A mobile
+		 * program on the relay by itself is not part of this stream and
+		 * keeps its session. */
+		if (auth->signedIn() && !mobileAlone())
 			status->requestEnd();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 		dsr_stream_watch_disarm();
 		streamStarting = false;
 		localStreamStartMs = 0;
-		status->setLivePolling(false);
-		status->releaseLive();
-		/* Backstop for a missed STOPPING event, and the poll that
-		 * clears the Ending state. */
-		if (auth->signedIn() && status->hasSession() && !status->ending())
-			status->requestEnd();
+		if (!mobileAlone()) {
+			mobileSession = false;
+			status->setLivePolling(false);
+			/* Backstop for a missed STOPPING event, and the poll
+			 * that clears the Ending state. Before the release,
+			 * which waits for the end to be answered. */
+			if (auth->signedIn() && status->hasSession() && !status->ending())
+				status->requestEnd();
+			status->releaseLive();
+		}
 		/* requestEnd polls as soon as the end call is acknowledged, so
 		 * nothing needs to wait a fixed interval for confirmation. */
 		refreshUi();
@@ -227,7 +233,7 @@ void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
 	case OBS_FRONTEND_EVENT_EXIT:
 		dsr_stream_watch_disarm();
 		streamStarting = false;
-		if (auth->signedIn() && obs_frontend_streaming_active() && !status->ending())
+		if (auth->signedIn() && (obs_frontend_streaming_active() || mobileSession) && !status->ending())
 			status->requestEnd();
 		if (status->ending()) {
 			/* Give the end call a bounded window to reach the
@@ -246,14 +252,16 @@ void RelayDock::handleFrontendEvent(enum obs_frontend_event event)
 /* End the broadcast from the dock. OBS can still believe it is connected
  * while the relay has fallen back to the standby screen, so stop the output
  * first and let the streaming-stopping handler end the session in the usual
- * order; only end directly when OBS has already stopped. */
+ * order; only end directly when OBS has already stopped. A stream OBS sends
+ * somewhere else is not part of the broadcast and carries on. */
 void RelayDock::endEverything()
 {
-	if (obs_frontend_streaming_active()) {
+	const bool alone = mobileAlone();
+	stopMobile();
+	if (dsr_stream_on_relay())
 		obs_frontend_streaming_stop();
-		return;
-	}
-	status->requestEnd();
+	else if (!alone)
+		status->requestEnd();
 }
 
 void RelayDock::endStreamHotkey()
@@ -262,16 +270,40 @@ void RelayDock::endStreamHotkey()
 		endEverything();
 }
 
+/* Vertical and Multistream leave the relay to this dock, so it opens docked
+ * beside OBS's Controls, where the stream is started, instead of floating over
+ * the main window. One that is already showing stays where it is. */
+static void dockBesideControls(QDockWidget *dock)
+{
+	QMainWindow *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	if (!dock || !main || !dock->isHidden())
+		return;
+	QDockWidget *controls = main->findChild<QDockWidget *>(QStringLiteral("controlsDock"));
+	if (controls && !controls->isHidden() && !controls->isFloating()) {
+		main->addDockWidget(main->dockWidgetArea(controls), dock);
+		main->splitDockWidget(controls, dock, Qt::Horizontal);
+	} else {
+		main->addDockWidget(Qt::BottomDockWidgetArea, dock);
+	}
+	dock->setFloating(false);
+	dock->show();
+}
+
 void RelayDock::firstRunShow()
 {
 	if (firstRunHandled)
 		return;
 	firstRunHandled = true;
 
-	if (dsrReadFlag(kFirstRunFlag))
+	/* Stream Suite's Outputs dock is where the relay is used there, so this
+	 * one waits in the Docks menu. */
+	if (dsrInStreamSuite() || dsrReadFlag(kFirstRunFlag))
 		return;
 	dsrWriteFlag(kFirstRunFlag, true);
-	showDockWindow();
+	if (dsrAitumClient())
+		dockBesideControls(qobject_cast<QDockWidget *>(parentWidget()));
+	else
+		showDockWindow();
 }
 
 bool RelayDock::eventFilter(QObject *watched, QEvent *event)

@@ -27,6 +27,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QVector>
 
 #include "relay-auth.hpp"
+#include "status-pace.hpp"
 
 struct DsrDestStatus {
 	QString destinationId;
@@ -39,8 +40,9 @@ struct DsrDestStatus {
  * running leg over one on its way up, either over one that is finished. */
 int dsrDestStateRank(const QString &state);
 
-/* Session telemetry over plain HTTPS: GET /api/relay/sessions/current every
- * few seconds while OBS is streaming, nothing while idle. Also owns the
+/* Session telemetry over plain HTTPS: GET /api/relay/sessions/current while
+ * OBS is streaming, every few seconds while anything is moving and once a
+ * minute when nothing is (status-pace.hpp), nothing while idle. Also owns the
  * end-stream call, which is what turns a Stop Streaming press into an
  * immediate session end instead of five minutes of standby slate. */
 class RelayStatus : public QObject {
@@ -51,6 +53,8 @@ public:
 
 	void setLivePolling(bool enabled);
 	void pollNow();
+	/* Something happened that the next answers will show. */
+	void quicken() { pace.quicken(); }
 	void requestEnd();
 
 	/* One live show per paid account (website lib/live-claims.ts). The
@@ -58,8 +62,9 @@ public:
 	 * Start Streaming is the intent, so a show on another device that
 	 * shares a canvas ends. The live poll then hears when another device
 	 * takes the show from this one: OBS stops, and the relay session,
-	 * which belongs to that device now, is left alone. */
-	void claimLive();
+	 * which belongs to that device now, is left alone. mobileOnly is for
+	 * the mobile program going out by itself. */
+	void claimLive(bool mobileOnly = false);
 	void releaseLive();
 	bool claimTaken() const { return claimTakenFlag; }
 
@@ -88,11 +93,16 @@ signals:
 	 * bounded, so quitting mid-stream still ends the session. */
 	void endPosted(bool ok);
 	void endFinished(bool ok);
-	/* Another device took this install's show; OBS has been told to stop. */
+	/* Another device took this install's show; what ran here was stopped. */
 	void claimTakenBy(const QString &device);
 
 private:
+	void tick();
+	void ask();
 	void handleFrame(const DsrApiResult &result);
+	void paceFrame();
+	void clearSession();
+	void finishEnd();
 	void takeDestState(const DsrDestStatus &state);
 	void updateTimer();
 	void abandonEnd();
@@ -100,6 +110,9 @@ private:
 
 	RelayAuth *auth;
 	QTimer timer;
+	DsrStatusPace pace;
+	QString lastShape;
+	long seenReconnects = 0;
 	bool liveWanted = false;
 	qint64 endDeadlineMs = 0;
 	bool available = true;
@@ -111,6 +124,9 @@ private:
 	QDateTime protectedSinceValue;
 	QVector<DsrDestStatus> destStates;
 	bool endingFlag = false;
+	bool endInFlight = false;
+	bool releaseWaiting = false;
 	bool pollInFlight = false;
 	bool claimTakenFlag = false;
+	int claimCount = 0;
 };

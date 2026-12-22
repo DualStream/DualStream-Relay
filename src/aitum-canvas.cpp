@@ -22,6 +22,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <QMetaObject>
 
+#include <atomic>
 #include <cstring>
 
 #include <obs-module.h>
@@ -45,6 +46,8 @@ bool aitumName(const char *name)
 {
 	return strcmp(name, "Aitum Vertical") == 0 || strcmp(name, "Vertical") == 0;
 }
+
+std::atomic<bool> aitumClient{false};
 
 struct Found {
 	obs_canvas_t *named = nullptr;
@@ -82,6 +85,16 @@ bool consider(void *param, obs_canvas_t *canvas)
 bool dsrAitumInstalled()
 {
 	return obs_get_module("aitum-stream-suite") != nullptr || obs_get_module("vertical-canvas") != nullptr;
+}
+
+bool dsrAitumClient()
+{
+	return aitumClient;
+}
+
+void dsrSetAitumClient()
+{
+	aitumClient = true;
 }
 
 AitumCanvas::AitumCanvas(QObject *parent) : QObject(parent)

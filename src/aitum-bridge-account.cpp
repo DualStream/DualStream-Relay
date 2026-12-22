@@ -34,6 +34,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "relay-auth.hpp"
 #include "relay-output.h"
+#include "ui/dsr-ui-common.hpp"
 #include "uplink-test.hpp"
 
 namespace {
@@ -73,8 +74,8 @@ void AitumBridge::addAccountProcs(proc_handler_t *ph)
 	proc_handler_add(ph, "void dualstream_relay_uplink_stop()", onUplinkStop, nullptr);
 	proc_handler_add(ph, "void dualstream_relay_sign_out(out bool done)", onSignOut, nullptr);
 	proc_handler_add(ph, "void dualstream_relay_add_destination(out bool opened)", onAddDestination, nullptr);
-	proc_handler_add(ph, "void dualstream_relay_edit_destination(in string id, out bool opened)",
-			 onEditDestination, nullptr);
+	proc_handler_add(ph, "void dualstream_relay_edit_destination(in string id, out bool opened)", onEditDestination,
+			 nullptr);
 	proc_handler_add(ph, "void dualstream_relay_remove_destination(in string id, out bool asked)",
 			 onRemoveDestination, nullptr);
 	proc_handler_add(ph, "void dualstream_relay_open_settings(out bool opened)", onOpenSettings, nullptr);
@@ -152,17 +153,21 @@ void AitumBridge::onSignOut(void *, calldata_t *cd)
 	calldata_set_bool(cd, "done", whenSignedIn([](AitumBridge *self) { self->auth->signOut(); }));
 }
 
+/* Only an account with a plan can add one, so any other is shown the plans. */
 void AitumBridge::onAddDestination(void *, calldata_t *cd)
 {
-	calldata_set_bool(cd, "opened",
-			  whenSignedIn([](AitumBridge *self) { emit self->addDestinationRequested(obsWindow()); }));
+	calldata_set_bool(cd, "opened", whenSignedIn([](AitumBridge *self) {
+				  if (!self->ready && self->purchase)
+					  emit self->purchaseRequested();
+				  else
+					  emit self->addDestinationRequested(obsWindow());
+			  }));
 }
 
 void AitumBridge::onEditDestination(void *, calldata_t *cd)
 {
 	const QString id = QString::fromUtf8(calldata_string(cd, "id"));
-	calldata_set_bool(cd, "opened",
-			  !id.isEmpty() && whenSignedIn([id](AitumBridge *self) {
+	calldata_set_bool(cd, "opened", !id.isEmpty() && whenSignedIn([id](AitumBridge *self) {
 				  emit self->editDestinationRequested(id, obsWindow());
 			  }));
 }
@@ -170,8 +175,7 @@ void AitumBridge::onEditDestination(void *, calldata_t *cd)
 void AitumBridge::onRemoveDestination(void *, calldata_t *cd)
 {
 	const QString id = QString::fromUtf8(calldata_string(cd, "id"));
-	calldata_set_bool(cd, "asked",
-			  !id.isEmpty() && whenSignedIn([id](AitumBridge *self) {
+	calldata_set_bool(cd, "asked", !id.isEmpty() && whenSignedIn([id](AitumBridge *self) {
 				  emit self->removeDestinationRequested(id, obsWindow());
 			  }));
 }
@@ -194,14 +198,14 @@ void AitumBridge::onHandoff(void *, calldata_t *cd)
 			  whenSignedIn([](AitumBridge *self) { self->auth->requestWebHandoff(raiseHandoffReady); }));
 }
 
-/* The trial is asked for as Stream Suite's, which is what a sign-up from it
- * gets: the website gives an install paired from Stream Suite its own trial
+/* The trial is asked for as Aitum's, which is what a sign-up from one of its
+ * plugins gets: the website gives an install paired from Aitum its own trial
  * length, and before any sign-in there is no pairing to tell it. */
 void AitumBridge::refreshAccount()
 {
-	/* Only Stream Suite shows any of this. Every module is loaded by the
+	/* Only Aitum's plugins show any of this. Every module is loaded by the
 	 * time OBS finishes loading, which is the first time this is asked. */
-	if (!obs_get_module("aitum-stream-suite"))
+	if (!dsrAitumBranded())
 		return;
 	const QPointer<AitumBridge> guard(this);
 	auth->get(QStringLiteral("/api/stripe/plans?integration=aitum"), [guard](const DsrApiResult &result) {
@@ -229,8 +233,8 @@ void AitumBridge::refreshAccount()
 			user.value(QStringLiteral("subscription")).toObject().value(QStringLiteral("status")).toString();
 		guard->paid = user.value(QStringLiteral("isPaidUser")).toBool();
 		guard->plan = subscription == QLatin1String("trialing") ? QStringLiteral("trial")
-			      : guard->paid				  ? QStringLiteral("premium")
-									  : QStringLiteral("free");
+			      : guard->paid                             ? QStringLiteral("premium")
+									: QStringLiteral("free");
 		guard->recompute();
 	});
 }

@@ -26,8 +26,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "relay-profile.h"
 
 /* Implemented in ui/relay-module.cpp. The module entry points stay in C; all
- * Qt work lives behind these two calls. */
+ * Qt work lives behind these calls. */
 extern bool dsr_frontend_init(void);
+extern void dsr_frontend_post_load(void);
 extern void dsr_frontend_shutdown(void);
 
 #ifdef DSR_LADDER_OUTPUT
@@ -70,6 +71,11 @@ bool obs_module_load(void)
 
 	obs_log(LOG_INFO, "plugin loaded successfully (version %s)", PLUGIN_VERSION);
 	return true;
+}
+
+void obs_module_post_load(void)
+{
+	dsr_frontend_post_load();
 }
 
 void obs_module_unload(void)

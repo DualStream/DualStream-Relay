@@ -29,6 +29,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 /* Aitum Vertical or Aitum Stream Suite is loaded. */
 bool dsrAitumInstalled();
 
+/* An Aitum plugin has said it shows the relay in its own dock. */
+bool dsrAitumClient();
+void dsrSetAitumClient();
+
 /* The mobile canvas Aitum Vertical or Aitum Stream Suite keeps. Someone who
  * already builds their mobile picture in Aitum has no use for a second one,
  * so the mobile program is taken from theirs.

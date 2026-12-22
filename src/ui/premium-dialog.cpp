@@ -42,7 +42,7 @@ namespace {
 
 const char *titleKey()
 {
-	return dsrInStreamSuite() ? "Premium.TitleAitum" : "Premium.Title";
+	return dsrAitumBranded() ? "Premium.TitleAitum" : "Premium.Title";
 }
 
 QPushButton *makeButton(const QString &text, const char *objectName)
@@ -95,7 +95,7 @@ void PremiumDialog::buildChoosePage()
 	layout->setSpacing(10);
 
 	layout->addWidget(dsrMakeSectionHeader(titleKey()));
-	QLabel *body = new QLabel(dsrText(dsrInStreamSuite() ? "Premium.UpsellAitum" : "Direct.Upsell"));
+	QLabel *body = new QLabel(dsrText(dsrAitumBranded() ? "Premium.UpsellAitum" : "Direct.Upsell"));
 	body->setObjectName(QStringLiteral("bodyText"));
 	body->setWordWrap(true);
 	layout->addWidget(body);
@@ -306,7 +306,7 @@ void PremiumDialog::confirm()
 		case DsrCheckoutState::Complete:
 			guard->inSystemBrowser = false;
 			guard->sessionId.clear();
-			guard->showMessage(dsrText(dsrInStreamSuite() ? "Premium.DoneAitum" : "Premium.Done"), 0);
+			guard->showMessage(dsrText(dsrAitumBranded() ? "Premium.DoneAitum" : "Premium.Done"), 0);
 			emit guard->purchased();
 			break;
 		case DsrCheckoutState::Open:

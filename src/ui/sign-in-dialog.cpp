@@ -103,7 +103,7 @@ SignInDialog::SignInDialog(RelayAuth *auth, QWidget *parent) : QDialog(parent), 
 	heading = new QLabel;
 	heading->setObjectName(QStringLiteral("formHeading"));
 	root->addWidget(heading);
-	if (dsrInStreamSuite()) {
+	if (dsrAitumBranded()) {
 		root->addSpacing(4);
 		root->addWidget(dsrMakeNote(dsrText("SignIn.AitumNote")));
 	}
@@ -154,9 +154,8 @@ SignInDialog::SignInDialog(RelayAuth *auth, QWidget *parent) : QDialog(parent), 
 
 	connect(primary, &QPushButton::clicked, this, &SignInDialog::submit);
 	connect(switchMode, &QPushButton::clicked, this, [this]() { setCreating(!creating); });
-	connect(forgot, &QPushButton::clicked, this, [this]() {
-		QDesktopServices::openUrl(QUrl(this->auth->webUrl(QStringLiteral("/?login=true"))));
-	});
+	connect(forgot, &QPushButton::clicked, this,
+		[this]() { QDesktopServices::openUrl(QUrl(this->auth->webUrl(QStringLiteral("/?login=true")))); });
 	connect(browser, &QPushButton::clicked, this, &SignInDialog::useBrowser);
 	connect(auth, &RelayAuth::pairingFinished, this, &SignInDialog::pairingFinished);
 
@@ -215,10 +214,10 @@ void SignInDialog::useBrowser()
 
 void SignInDialog::setBusy(bool busy)
 {
-	for (QWidget *widget : {static_cast<QWidget *>(name), static_cast<QWidget *>(email),
-				static_cast<QWidget *>(password), static_cast<QWidget *>(forgot),
-				static_cast<QWidget *>(switchMode), static_cast<QWidget *>(browser),
-				static_cast<QWidget *>(primary)})
+	for (QWidget *widget :
+	     {static_cast<QWidget *>(name), static_cast<QWidget *>(email), static_cast<QWidget *>(password),
+	      static_cast<QWidget *>(forgot), static_cast<QWidget *>(switchMode), static_cast<QWidget *>(browser),
+	      static_cast<QWidget *>(primary)})
 		widget->setEnabled(!busy);
 	primary->setText(busy ? dsrText(creating ? "SignIn.Creating" : "SignIn.Working")
 			      : dsrText(creating ? "SignIn.Create" : "SignIn.Submit"));

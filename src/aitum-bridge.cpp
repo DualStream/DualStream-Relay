@@ -75,7 +75,7 @@ bool AitumBridge::Snapshot::operator==(const Snapshot &other) const
 	return ready == other.ready && routed == other.routed && purchase == other.purchase && signIn == other.signIn &&
 	       route == other.route && reason == other.reason && mobileCanvas == other.mobileCanvas &&
 	       notice == other.notice && scope == other.scope && page == other.page && states == other.states &&
-	       rows == other.rows && account == other.account;
+	       rows == other.rows && account == other.account && mobile == other.mobile;
 }
 
 /* A newline cannot be part of an OBS profile name or a Stream Suite output
@@ -88,6 +88,12 @@ QString AitumBridge::keyFor(const QString &scope, const QString &id)
 QString AitumBridge::idOf(const QString &key)
 {
 	return key.section(QChar('\n'), 1);
+}
+
+QString AitumBridge::askedKey(const Snapshot &snapshot, calldata_t *cd)
+{
+	const QString scope = QString::fromUtf8(calldata_string(cd, "scope"));
+	return keyFor(scope.isEmpty() ? snapshot.scope : scope, QString::fromUtf8(calldata_string(cd, "id")));
 }
 
 AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, RelayStatus *status, QObject *parent)
@@ -108,27 +114,33 @@ AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, Relay
 					 "out string icon, out string page, out bool purchase, out bool sign_in, "
 					 "out bool route)",
 					 onStatus, nullptr);
-			proc_handler_add(ph, "void dualstream_relay_destinations(out ptr destinations)",
-					 onDestinations, nullptr);
+			proc_handler_add(ph, "void dualstream_relay_destinations(out ptr destinations)", onDestinations,
+					 nullptr);
 			proc_handler_add(ph,
 					 "void dualstream_relay_set_destination(in string id, in bool enabled, "
 					 "out bool success)",
 					 onSetDestination, nullptr);
 			proc_handler_add(ph, "void dualstream_relay_sync_outputs(in string scope, in ptr outputs)",
 					 onSyncOutputs, nullptr);
-			proc_handler_add(ph, "void dualstream_relay_start_output(in string id, out bool success)",
+			proc_handler_add(ph,
+					 "void dualstream_relay_start_output(in string id, in string scope, "
+					 "out bool success)",
 					 onStartOutput, nullptr);
-			proc_handler_add(ph, "void dualstream_relay_stop_output(in string id, out bool success)",
+			proc_handler_add(ph,
+					 "void dualstream_relay_stop_output(in string id, in string scope, "
+					 "out bool success)",
 					 onStopOutput, nullptr);
 			proc_handler_add(ph,
-					 "void dualstream_relay_output_state(in string id, out string state, "
-					 "out string detail)",
+					 "void dualstream_relay_output_state(in string id, in string scope, "
+					 "out string state, out string detail, out string icon, "
+					 "out string icon_background, out string icon_foreground)",
 					 onOutputState, nullptr);
 			proc_handler_add(ph, "void dualstream_relay_purchase(out bool opened)", onPurchase, nullptr);
 			proc_handler_add(ph, "void dualstream_relay_sign_in(out bool opened)", onSignIn, nullptr);
 			proc_handler_add(ph, "void dualstream_relay_route(out bool routed)", onRoute, nullptr);
 			signal_handler_add(obs_get_signal_handler(), "void dualstream_relay_changed()");
 			addAccountProcs(ph);
+			addMobileProcs(ph);
 			procsAdded = true;
 		}
 	}
@@ -145,6 +157,7 @@ AitumBridge::AitumBridge(RelayAuth *auth, RelayDestinations *destinations, Relay
 	connect(destinations, &RelayDestinations::loadFailed, this, &AitumBridge::listRead);
 	connect(status, &RelayStatus::updated, this, &AitumBridge::recompute);
 	if (VerticalCanvas::instance()) {
+		connect(VerticalCanvas::instance(), &VerticalCanvas::relayPublishMoved, this, &AitumBridge::recompute);
 		connect(VerticalCanvas::instance(), &VerticalCanvas::changed, this, [this]() {
 			reconcileAll();
 			recompute();
@@ -250,8 +263,8 @@ void AitumBridge::onSyncOutputs(void *, calldata_t *cd)
 	const QMutexLocker lock(&bridgeMutex);
 	AitumBridge *self = liveBridge;
 	if (self)
-		QMetaObject::invokeMethod(self, [self, scope, incoming]() { self->takeOutputs(scope, incoming); },
-					  Qt::QueuedConnection);
+		QMetaObject::invokeMethod(
+			self, [self, scope, incoming]() { self->takeOutputs(scope, incoming); }, Qt::QueuedConnection);
 }
 
 void AitumBridge::onStartOutput(void *, calldata_t *cd)
@@ -278,7 +291,7 @@ void AitumBridge::onStartStop(calldata_t *cd, bool start)
 			QString current;
 			{
 				const QMutexLocker inner(&self->snapshotMutex);
-				key = keyFor(self->snapshot.scope, id);
+				key = askedKey(self->snapshot, cd);
 				current = self->snapshot.states.value(key).first;
 			}
 			accepted = !current.isEmpty() && current != QLatin1String("off") &&
@@ -294,73 +307,16 @@ void AitumBridge::onStartStop(calldata_t *cd, bool start)
 
 void AitumBridge::onOutputState(void *, calldata_t *cd)
 {
-	const QString id = QString::fromUtf8(calldata_string(cd, "id"));
 	QPair<QString, QString> current = state("off");
 	{
 		const QMutexLocker lock(&bridgeMutex);
 		if (liveBridge) {
 			const QMutexLocker inner(&liveBridge->snapshotMutex);
-			current = liveBridge->snapshot.states.value(keyFor(liveBridge->snapshot.scope, id), current);
+			current = liveBridge->snapshot.states.value(askedKey(liveBridge->snapshot, cd), current);
 		}
 	}
 	calldata_set_string(cd, "state", current.first.toUtf8().constData());
 	calldata_set_string(cd, "detail", current.second.toUtf8().constData());
-}
-
-/* Built from the snapshot and handed over; the caller releases it. */
-void AitumBridge::onDestinations(void *, calldata_t *cd)
-{
-	QVector<Row> rows;
-	{
-		const QMutexLocker lock(&bridgeMutex);
-		if (liveBridge) {
-			const QMutexLocker inner(&liveBridge->snapshotMutex);
-			rows = liveBridge->snapshot.rows;
-		}
-	}
-
-	obs_data_array_t *list = obs_data_array_create();
-	for (const Row &row : rows) {
-		obs_data_t *item = obs_data_create();
-		obs_data_set_string(item, "id", row.id.toUtf8().constData());
-		obs_data_set_string(item, "label", row.label.toUtf8().constData());
-		obs_data_set_string(item, "platform", row.platform.toUtf8().constData());
-		obs_data_set_string(item, "canvas", row.canvas.toUtf8().constData());
-		obs_data_set_string(item, "canvas_name", row.canvasName.toUtf8().constData());
-		obs_data_set_bool(item, "enabled", row.enabled);
-		obs_data_set_string(item, "state", row.state.toUtf8().constData());
-		obs_data_set_string(item, "detail", row.detail.toUtf8().constData());
-		obs_data_array_push_back(list, item);
-		obs_data_release(item);
-	}
-	calldata_set_ptr(cd, "destinations", list);
-}
-
-void AitumBridge::onSetDestination(void *, calldata_t *cd)
-{
-	const QString id = QString::fromUtf8(calldata_string(cd, "id"));
-	const bool enabled = calldata_bool(cd, "enabled");
-	bool accepted = false;
-	{
-		const QMutexLocker lock(&bridgeMutex);
-		AitumBridge *self = liveBridge;
-		if (self && !id.isEmpty()) {
-			{
-				const QMutexLocker inner(&self->snapshotMutex);
-				for (const Row &row : self->snapshot.rows) {
-					if (row.id == id) {
-						accepted = row.state != QLatin1String("unavailable");
-						break;
-					}
-				}
-			}
-			if (accepted)
-				QMetaObject::invokeMethod(
-					self, [self, id, enabled]() { self->takeSetDestination(id, enabled); },
-					Qt::QueuedConnection);
-		}
-	}
-	calldata_set_bool(cd, "success", accepted);
 }
 
 /* A button Stream Suite shows while the status offers it. Called from Stream
@@ -401,7 +357,7 @@ void AitumBridge::takeOutputs(const QString &scope, const QHash<QString, Output>
 	const QString prefix = keyFor(scope, QString());
 	for (auto it = outputs.begin(); it != outputs.end(); ++it) {
 		if (it->relay && it.key().startsWith(prefix) && !incoming.contains(it.key())) {
-			obs_log(LOG_INFO, "Stream Suite output '%s' no longer goes through the relay",
+			obs_log(LOG_INFO, "Aitum output '%s' no longer goes through the relay",
 				idOf(it.key()).toUtf8().constData());
 			it->relay = false;
 			it->intentKnown = false;
@@ -411,17 +367,17 @@ void AitumBridge::takeOutputs(const QString &scope, const QHash<QString, Output>
 	for (auto it = incoming.constBegin(); it != incoming.constEnd(); ++it) {
 		Output &output = outputs[it.key()];
 		if (!output.relay)
-			obs_log(LOG_INFO, "Stream Suite output '%s' now goes through the relay",
+			obs_log(LOG_INFO, "Aitum output '%s' now goes through the relay",
 				idOf(it.key()).toUtf8().constData());
 		output.server = it->server;
 		output.key = it->key;
 		output.canvas = it->canvas;
 		output.relay = true;
 	}
-	suiteSynced = true;
+	syncedScopes.insert(scope);
 
-	/* A fresh word from Stream Suite is the one thing that retries a write
-	 * that failed; anything else would retry it on every refresh. */
+	/* A fresh list is the one thing that retries a write that failed;
+	 * anything else would retry it on every refresh. */
 	failures.clear();
 	reconcileAll();
 	recompute();
@@ -471,6 +427,7 @@ void AitumBridge::recompute()
 	next.page = auth->webUrl(auth->signedIn() ? QStringLiteral("/account") : QStringLiteral("/aitum"));
 	next.account = accountView();
 	next.rows = buildRows(next.mobileCanvas);
+	next.mobile = mobileView(next.rows);
 	for (auto it = outputs.constBegin(); it != outputs.constEnd(); ++it)
 		next.states.insert(it.key(), stateOf(it.key()));
 

@@ -54,6 +54,7 @@ class QVBoxLayout;
 class AitumBridge;
 class PremiumDialog;
 class SignInDialog;
+class UpdateCheck;
 
 class RelayDock : public QWidget {
 	Q_OBJECT
@@ -182,6 +183,13 @@ private:
 	/* Hand the account's credentials to the dual format side, which makes
 	 * its own request from the output's thread. */
 	void pushLadderAuth();
+	/* In relay-dock-mobile.cpp: the mobile program on the relay by itself,
+	 * for Aitum Vertical's Stream button. */
+	void tellMobile(bool directAllowed);
+	void startMobile();
+	void stopMobile();
+	void mobilePublishMoved();
+	bool mobileAlone() const;
 	void openEditDialog(const QString &destinationId, QWidget *over = nullptr);
 	/* Asks first, then removes the destination and the key kept for it. */
 	void removeDestination(const QString &id, QWidget *over);
@@ -211,6 +219,7 @@ private:
 	RelayAuth *auth;
 	RelayDestinations *destinations;
 	RelayStatus *status;
+	UpdateCheck *updates;
 	AitumBridge *aitumBridge = nullptr;
 	QPointer<PremiumDialog> premiumDialog;
 	QPointer<SignInDialog> signInDialog;
@@ -267,6 +276,7 @@ private:
 	DsrIconButton *addButton;
 	QLabel *countLabel;
 	QPushButton *endButton;
+	QPushButton *updateLink;
 
 	QTimer *tick;
 
@@ -278,6 +288,9 @@ private:
 	QString pairingError;
 	QString lastEnvironment;
 	qint64 localStreamStartMs = 0;
+	/* The live claim and the relay session were opened for the mobile
+	 * program alone. */
+	bool mobileSession = false;
 	QDateTime protectedLocalSince;
 
 	/* A destination switch the user has moved but the server has not

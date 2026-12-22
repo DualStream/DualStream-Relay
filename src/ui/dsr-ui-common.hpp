@@ -59,14 +59,16 @@ QLabel *dsrMakeSectionHeader(const char *key);
 /* Quiet wrapped line under a control, explaining what it does. */
 QLabel *dsrMakeNote(const QString &text);
 
-/* Inside Aitum Stream Suite the relay is sold as Aitum Relay, so the windows
- * that name it say so. Stripe's page, the receipts and the website stay
- * DualStream's. */
+/* Inside Aitum Stream Suite, whose look the windows take. */
 bool dsrInStreamSuite();
+/* Beside any Aitum plugin that shows the relay it is sold as Aitum Relay, so
+ * the windows that name it say so. Stripe's page, the receipts and the
+ * website stay DualStream's. */
+bool dsrAitumBranded();
 QString dsrBrandTitle();
 
 /* The product's name at the top of a window, with "Powered by DualStream"
- * under it inside Stream Suite. */
+ * under it where it is sold as Aitum Relay. */
 QWidget *dsrMakeBrandHeader();
 
 /* A button that reads as a link: no box, the accent color. */

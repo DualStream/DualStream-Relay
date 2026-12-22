@@ -62,6 +62,7 @@ static void *ladder_create(obs_data_t *settings, obs_output_t *output)
 	struct dsr_ladder_output *o = bzalloc(sizeof(*o));
 	o->output = output;
 	o->leg = obs_data_get_int(settings, "leg") == DSR_UPLINK_MOBILE ? DSR_UPLINK_MOBILE : DSR_UPLINK_DESKTOP;
+	o->solo = obs_data_get_bool(settings, "solo");
 	pthread_mutex_init_value(&o->queue_mutex);
 	pthread_mutex_init_value(&o->start_mutex);
 	if (pthread_mutex_init(&o->queue_mutex, NULL) != 0 || pthread_mutex_init(&o->start_mutex, NULL) != 0 ||
@@ -293,17 +294,19 @@ static void *start_thread(void *data)
 
 	/* Measured first, so a ladder asked for below is sized to what the line
 	 * carries. The mobile output carries no ladder, and joins a session the
-	 * main output has already opened. Twitch Test Mode is on the channels
-	 * before the main output connects, since the relay reads it as the
-	 * session starts, and the ladder is asked for to match it. */
+	 * main output has already opened unless it goes out by itself. Twitch
+	 * Test Mode is on the channels before the first output connects, since
+	 * the relay reads it as the session starts, and the ladder is asked for
+	 * to match it. */
 	dsr_ladder_uplink_measure(o);
-	if (o->leg == DSR_UPLINK_DESKTOP &&
-	    (!dsr_twitch_test_apply(obs_output_reconnecting(o->output), &o->abort_start, error, sizeof(error)) ||
-	     !ensure_ladder(o, error, sizeof(error)))) {
+	const bool desktop = o->leg == DSR_UPLINK_DESKTOP;
+	if (((desktop || o->solo) &&
+	     !dsr_twitch_test_apply(obs_output_reconnecting(o->output), &o->abort_start, error, sizeof(error))) ||
+	    (desktop && !ensure_ladder(o, error, sizeof(error)))) {
 		fail_start(o, OBS_OUTPUT_ERROR, error);
 		return NULL;
 	}
-	if (o->leg == DSR_UPLINK_DESKTOP && dsr_plain_h264_keep(o->output, &o->plain, o->encoders == NULL))
+	if (desktop && dsr_plain_h264_keep(o->output, &o->plain, o->encoders == NULL))
 		dsr_ladder_uplink_encoder_replaced(o);
 	if (o->abort_start) {
 		fail_start(o, OBS_OUTPUT_ERROR, "stopped before the stream began");

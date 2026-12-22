@@ -28,6 +28,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <obs-module.h>
 #include <plugin-support.h>
 
+#include "../relay-host.h"
 #include "../relay-output.h"
 #include "dsr-ui-common.hpp"
 
@@ -47,7 +48,7 @@ RelayDock::State RelayDock::computeState() const
 	 * side note next to a stream that is still running: a pill flipping
 	 * to Offline mid-stream reads as the stream failing when nothing
 	 * about it has changed. The banner carries the outage instead. */
-	if (obs_frontend_streaming_active())
+	if (obs_frontend_streaming_active() || mobileAlone())
 		return protectedNow ? State::Protected : State::Live;
 
 	/* OBS is not streaming, so everything left rests on what the relay
@@ -137,14 +138,13 @@ bool RelayDock::keyMismatch() const
 	 * because a profile set up before this plugin routed over SRT still
 	 * points at the RTMPS ingest, which works but is the transport that
 	 * falls apart on a lossy uplink. Both are fixed by the same button.
-	 * The server is compared up to its query, as the repair compares it:
-	 * the figures there change when the relay retunes, and the repair
-	 * brings them up to date while nothing is streaming. */
+	 * Another of the relay's SRT names, or older figures in the query,
+	 * still reaches this account, and the repair brings either up to date
+	 * while nothing is streaming. */
 	char *server = dsr_route_current_server();
 	char *key = dsr_route_current_key();
-	const QString serverBase = QString::fromUtf8(server ? server : "").section(QLatin1Char('?'), 0, 0);
-	const bool mismatch = !key || targetKey != QString::fromUtf8(key) || !server ||
-			      targetServer.section(QLatin1Char('?'), 0, 0) != serverBase;
+	const bool mismatch = !key || targetKey != QString::fromUtf8(key) ||
+			      !dsr_ingest_same(server, targetServer.toUtf8().constData());
 	bfree(server);
 	bfree(key);
 	return mismatch;
@@ -189,18 +189,11 @@ void RelayDock::repairStreamKey()
 	bfree(serverRaw);
 	bfree(keyRaw);
 
-	/* Identity is the endpoint, not the whole URL: the latency figures in
-	 * the query change when the relay retunes its window, and a profile
-	 * routed by an older build still carries the old figures. The key is
-	 * what publishing stands or falls on. */
-	const QString serverBase = server.section(QLatin1Char('?'), 0, 0);
-	const QString targetBase = targetServer.section(QLatin1Char('?'), 0, 0);
-
 	/* Which key belongs to the server the profile is on: the SRT streamid
-	 * for the prepared SRT target, the plain ingest key for a profile
+	 * on any of the relay's SRT names, the plain ingest key for a profile
 	 * still publishing over RTMPS. */
 	QString wanted;
-	if (!targetBase.isEmpty() && serverBase == targetBase)
+	if (dsr_ingest_same(server.toUtf8().constData(), targetServer.toUtf8().constData()))
 		wanted = targetKey;
 	else if (!rtmpsKey.isEmpty() && server.startsWith(QLatin1String("rtmps://")))
 		wanted = rtmpsKey;
@@ -220,11 +213,12 @@ void RelayDock::repairStreamKey()
 	}
 
 	if (key == wanted) {
-		/* Key right, but the service is stale: an older build's latency
-		 * figures in the URL, or the generic custom service an earlier
-		 * release routed through. Only replaced while idle, because
-		 * replacing the service destroys the one the output is holding.
-		 * A stream already under way keeps working as it is. */
+		/* Key right, but the service is stale: another box's name or an
+		 * older build's latency figures in the URL, or the generic
+		 * custom service an earlier release routed through. Only
+		 * replaced while idle, because replacing the service destroys
+		 * the one the output is holding. A stream already under way
+		 * keeps working as it is. */
 		if (phase == StreamPhase::Idle && (server != targetServer || dsr_route_needs_upgrade()))
 			dsr_route_apply(targetServer.toUtf8().constData(), targetKey.toUtf8().constData());
 		return;
@@ -280,6 +274,8 @@ QString RelayDock::protectedBannerText() const
 	const QString countdown =
 		QStringLiteral("%1:%2").arg(remaining / 60).arg(remaining % 60, 2, 10, QLatin1Char('0'));
 
+	if (mobileAlone())
+		return QString(dsrText("Protected.Banner")).arg(countdown);
 	if (!obs_frontend_streaming_active())
 		return QString(dsrText("Protected.Resume")).arg(countdown);
 	/* OBS is streaming, so which side gave: its own output reconnecting

@@ -30,6 +30,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "../relay-output.h"
 #include "../vertical-canvas.hpp"
 #include "../whatnot-link.hpp"
+#include "dsr-ui-common.hpp"
 #include "relay-dock.hpp"
 #include "vertical-dock.hpp"
 #include "vertical-sources-dock.hpp"
@@ -55,8 +56,32 @@ void dsrShowVerticalDock()
 	}
 }
 
+static void tools_menu_cb(void *)
+{
+	if (dockInstance)
+		dockInstance->showDockWindow();
+}
+
+/* Aitum's plugins say they show the relay from their own post-load, which
+ * can run after ours, so the menus get their names once loading is done.
+ * The Docks menu entry follows the dock's title. */
+static void name_menus()
+{
+	const bool aitum = dsrAitumBranded();
+	if (aitum) {
+		QDockWidget *dock = qobject_cast<QDockWidget *>(dockInstance->parentWidget());
+		if (dock)
+			dock->setWindowTitle(dsrText("Dock.TitleAitum"));
+	}
+	obs_frontend_add_tools_menu_item(obs_module_text(aitum ? "Dock.TitleAitum" : "Menu.ShowDock"), tools_menu_cb,
+					 nullptr);
+}
+
 static void frontend_event_cb(enum obs_frontend_event event, void *)
 {
+	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING)
+		name_menus();
+
 	/* A Whatnot show encodes from the mobile canvas, so it lets go first.
 	 * Then the manager: the relay dock reads its state, and on teardown
 	 * events the manager must let go of libobs objects before anything
@@ -67,12 +92,6 @@ static void frontend_event_cb(enum obs_frontend_event event, void *)
 		verticalManager->handleFrontendEvent(event);
 	if (dockInstance)
 		dockInstance->handleFrontendEvent(event);
-}
-
-static void tools_menu_cb(void *)
-{
-	if (dockInstance)
-		dockInstance->showDockWindow();
 }
 
 static void end_hotkey_cb(void *, obs_hotkey_id, obs_hotkey_t *, bool pressed)
@@ -97,6 +116,23 @@ extern "C" bool dsr_frontend_init(void)
 		return false;
 	}
 
+	obs_frontend_add_event_callback(frontend_event_cb, nullptr);
+	endHotkeyId = obs_hotkey_register_frontend("dsr_end_stream", obs_module_text("Hotkey.EndStream"), end_hotkey_cb,
+						   nullptr);
+	return true;
+}
+
+/* Every module is loaded by now, whatever order they came in, and OBS
+ * restores the dock layout after this, so these docks still land where they
+ * were left. Aitum Vertical keeps the mobile canvas when it is here, and ours
+ * would only be two more docks pointing at it. */
+extern "C" void dsr_frontend_post_load(void)
+{
+	if (obs_get_module("vertical-canvas")) {
+		obs_log(LOG_INFO, "Aitum Vertical keeps the mobile canvas, so the mobile docks are left out");
+		return;
+	}
+
 	VerticalDock *verticalDock = new VerticalDock(verticalManager);
 	if (obs_frontend_add_dock_by_id("dsr_vertical_dock", obs_module_text("Vertical.DockTitle"), verticalDock))
 		verticalDockInstance = verticalDock;
@@ -107,12 +143,6 @@ extern "C" bool dsr_frontend_init(void)
 	if (!obs_frontend_add_dock_by_id("dsr_vertical_sources_dock", obs_module_text("Vertical.SourcesTitle"),
 					 verticalSources))
 		delete verticalSources;
-
-	obs_frontend_add_event_callback(frontend_event_cb, nullptr);
-	obs_frontend_add_tools_menu_item(obs_module_text("Menu.ShowDock"), tools_menu_cb, nullptr);
-	endHotkeyId = obs_hotkey_register_frontend("dsr_end_stream", obs_module_text("Hotkey.EndStream"), end_hotkey_cb,
-						   nullptr);
-	return true;
 }
 
 extern "C" void dsr_frontend_shutdown(void)

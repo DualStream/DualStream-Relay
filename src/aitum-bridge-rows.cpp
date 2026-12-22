@@ -18,14 +18,16 @@ You should have received a copy of the GNU General Public License along
 with this program. If not, see <https://www.gnu.org/licenses/>
 */
 
-/* State for Stream Suite's rows: its own outputs sent through the relay and,
- * under its built-in stream, the account's other destinations with what each
- * is doing and an on/off switch. The built-in stream is the single upload the
- * relay takes, so those destinations are where it ends up. */
+/* State for the rows Aitum's plugins show: their own outputs sent through the
+ * relay, and the account's other destinations with what each is doing and an
+ * on/off switch. The relay takes one upload per canvas, so those destinations
+ * are where OBS's stream and the mobile program end up. */
 
 #include "aitum-bridge.hpp"
 
 #include <QJsonObject>
+#include <QMetaObject>
+#include <QMutexLocker>
 #include <QPointer>
 #include <QUrl>
 
@@ -34,10 +36,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "relay-auth.hpp"
 #include "relay-destinations.hpp"
-#include "relay-output.h"
 #include "relay-status.hpp"
 #include "ui/dsr-platform-mark.hpp"
 #include "ui/dsr-ui-common.hpp"
+#include "vertical-canvas.hpp"
 
 namespace {
 
@@ -49,11 +51,6 @@ QString text(const char *key)
 QPair<QString, QString> state(const char *name, const QString &detail = QString())
 {
 	return qMakePair(QString::fromLatin1(name), detail);
-}
-
-bool relayStreaming()
-{
-	return obs_frontend_streaming_active() && dsr_route_is_relay();
 }
 
 } // namespace
@@ -103,10 +100,9 @@ QPair<QString, QString> AitumBridge::stateOf(const QString &id) const
 	const bool on = output.intentKnown ? output.wantEnabled : dest->enabled;
 	if (!on)
 		return state("stopped");
-	if (!routed)
-		return state("waiting", text("Aitum.NotRouted"));
-	if (!relayStreaming())
-		return state("waiting", text("Aitum.Waiting"));
+	const QPair<QString, QString> waiting = waitingFor(*dest);
+	if (!waiting.first.isEmpty())
+		return waiting;
 
 	for (const DsrDestStatus &leg : status->destinations()) {
 		if (leg.destinationId != destId)
@@ -123,8 +119,8 @@ QPair<QString, QString> AitumBridge::stateOf(const QString &id) const
 bool AitumBridge::Row::operator==(const Row &other) const
 {
 	return id == other.id && label == other.label && platform == other.platform && canvas == other.canvas &&
-	       canvasName == other.canvasName && enabled == other.enabled && state == other.state &&
-	       detail == other.detail;
+	       canvasName == other.canvasName && enabled == other.enabled && mobile == other.mobile &&
+	       switchable == other.switchable && state == other.state && detail == other.detail;
 }
 
 QVector<AitumBridge::Row> AitumBridge::buildRows(const QString &mobileCanvas) const
@@ -133,17 +129,18 @@ QVector<AitumBridge::Row> AitumBridge::buildRows(const QString &mobileCanvas) co
 	if (!auth->signedIn())
 		return rows;
 
-	QSet<QString> fromSuite;
+	QSet<QString> fromOutputs;
 	for (const QString &destId : links)
-		fromSuite.insert(destId);
+		fromOutputs.insert(destId);
 
 	for (const DsrDestination &dest : destinations->list()) {
-		if (fromSuite.contains(dest.id))
+		if (fromOutputs.contains(dest.id))
 			continue;
 		Row row;
 		row.id = dest.id;
-		row.platform = dest.type == QLatin1String("custom") && !dest.customPlatform.isEmpty() ? dest.customPlatform
-												       : dest.platform;
+		row.platform = dest.type == QLatin1String("custom") && !dest.customPlatform.isEmpty()
+				       ? dest.customPlatform
+				       : dest.platform;
 		/* The icon already names the platform, so the label is the account,
 		 * as in the DualStream dock. */
 		row.label = dsrStripPlatformPrefix(dest.label, dest.platform);
@@ -152,10 +149,14 @@ QVector<AitumBridge::Row> AitumBridge::buildRows(const QString &mobileCanvas) co
 		if (row.label.isEmpty())
 			row.label = text("Aitum.CustomRtmp");
 		row.canvas = dest.canvas;
-		/* Stream Suite names its main canvas itself; only the mobile one
-		 * has to be named for it. */
+		row.mobile = dest.fromMobileIngest();
+		/* Aitum names its main canvas itself; only the mobile one has to
+		 * be named for it. */
 		row.canvasName = dest.canvas == QLatin1String("landscape") ? QString() : mobileCanvas;
 		row.enabled = pendingEnabled.value(dest.id, dest.enabled);
+		/* The server takes a switch, an edit or a removal from an account
+		 * without a plan; only adding one needs it. */
+		row.switchable = ready || purchase;
 		const QPair<QString, QString> current = rowState(dest);
 		row.state = current.first;
 		row.detail = current.second;
@@ -170,10 +171,9 @@ QPair<QString, QString> AitumBridge::rowState(const DsrDestination &dest) const
 		return state("unavailable", reason);
 	if (!pendingEnabled.value(dest.id, dest.enabled))
 		return state("stopped");
-	if (!routed)
-		return state("waiting", text("Aitum.NotRouted"));
-	if (!obs_frontend_streaming_active())
-		return state("waiting", text("Aitum.Waiting"));
+	const QPair<QString, QString> waiting = waitingFor(dest);
+	if (!waiting.first.isEmpty())
+		return waiting;
 
 	for (const DsrDestStatus &leg : status->destinations()) {
 		if (leg.destinationId != dest.id)
@@ -192,6 +192,78 @@ QPair<QString, QString> AitumBridge::rowState(const DsrDestination &dest) const
 	return state("connecting");
 }
 
+/* Built from the snapshot and handed over; the caller releases it. */
+void AitumBridge::onDestinations(void *, calldata_t *cd)
+{
+	QVector<Row> rows;
+	{
+		const QMutexLocker lock(&bridgeMutex);
+		if (liveBridge) {
+			const QMutexLocker inner(&liveBridge->snapshotMutex);
+			rows = liveBridge->snapshot.rows;
+		}
+	}
+
+	obs_data_array_t *list = obs_data_array_create();
+	for (const Row &row : rows) {
+		obs_data_t *item = obs_data_create();
+		obs_data_set_string(item, "id", row.id.toUtf8().constData());
+		obs_data_set_string(item, "label", row.label.toUtf8().constData());
+		obs_data_set_string(item, "platform", row.platform.toUtf8().constData());
+		obs_data_set_string(item, "canvas", row.canvas.toUtf8().constData());
+		obs_data_set_string(item, "canvas_name", row.canvasName.toUtf8().constData());
+		obs_data_set_bool(item, "enabled", row.enabled);
+		obs_data_set_bool(item, "switchable", row.switchable);
+		obs_data_set_string(item, "state", row.state.toUtf8().constData());
+		obs_data_set_string(item, "detail", row.detail.toUtf8().constData());
+		obs_data_array_push_back(list, item);
+		obs_data_release(item);
+	}
+	calldata_set_ptr(cd, "destinations", list);
+}
+
+void AitumBridge::onSetDestination(void *, calldata_t *cd)
+{
+	const QString id = QString::fromUtf8(calldata_string(cd, "id"));
+	const bool enabled = calldata_bool(cd, "enabled");
+	bool accepted = false;
+	{
+		const QMutexLocker lock(&bridgeMutex);
+		AitumBridge *self = liveBridge;
+		if (self && !id.isEmpty()) {
+			{
+				const QMutexLocker inner(&self->snapshotMutex);
+				for (const Row &row : self->snapshot.rows) {
+					if (row.id == id) {
+						accepted = row.switchable;
+						break;
+					}
+				}
+			}
+			if (accepted)
+				QMetaObject::invokeMethod(
+					self, [self, id, enabled]() { self->takeSetDestination(id, enabled); },
+					Qt::QueuedConnection);
+		}
+	}
+	calldata_set_bool(cd, "success", accepted);
+}
+
+QPair<QString, QString> AitumBridge::waitingFor(const DsrDestination &dest) const
+{
+	if (routed && obs_frontend_streaming_active())
+		return {};
+	const VerticalCanvas *vertical = VerticalCanvas::instance();
+	const bool mobile = dest.fromMobileIngest();
+	if (vertical && vertical->solo() != VerticalCanvas::Solo::Off)
+		return mobile ? QPair<QString, QString>() : state("waiting", text("Aitum.WaitingMain"));
+	/* Vertical's Stream button starts the mobile ones by themselves, so
+	 * where OBS's own stream goes does not hold them up. */
+	if (routed || (mobile && obs_get_module("vertical-canvas")))
+		return state("waiting", text("Aitum.Waiting"));
+	return state("waiting", text("Aitum.NotRouted"));
+}
+
 void AitumBridge::takeSetDestination(const QString &id, bool enabled)
 {
 	pendingEnabled.insert(id, enabled);
@@ -205,7 +277,7 @@ void AitumBridge::takeSetDestination(const QString &id, bool enabled)
 		if (!guard || ok)
 			return;
 		guard->pendingEnabled.remove(id);
-		obs_log(LOG_WARNING, "destination could not be switched from Stream Suite (%s)",
+		obs_log(LOG_WARNING, "destination could not be switched from Aitum (%s)",
 			errorKey.toUtf8().constData());
 		guard->recompute();
 	});

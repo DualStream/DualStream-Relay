@@ -18,13 +18,13 @@ You should have received a copy of the GNU General Public License along
 with this program. If not, see <https://www.gnu.org/licenses/>
 */
 
-/* Keeping a relay destination in line with each Stream Suite output that is
- * sent through the relay: created when the switch goes on, rewritten when the
+/* Keeping a relay destination in line with each Aitum output that is sent
+ * through the relay: created when the switch goes on, rewritten when the
  * output's server, key or canvas changes, turned on and off by its start and
  * stop buttons, and deleted when the switch goes off.
  *
- * Nothing is deleted before Stream Suite has sent its list, so a session
- * without Stream Suite loaded never touches a row. */
+ * Nothing is deleted before the plugin the output belongs to has sent its
+ * list, so a session without that plugin loaded never touches a row. */
 
 #include "aitum-bridge.hpp"
 
@@ -37,12 +37,15 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QStringList>
 #include <QUrl>
 
+#include <utility>
+
 #include <obs-module.h>
 #include <plugin-support.h>
 #include <util/platform.h>
 
 #include "relay-auth.hpp"
 #include "relay-destinations.hpp"
+#include "vertical-canvas.hpp"
 
 namespace {
 
@@ -80,7 +83,8 @@ QString presetFor(const QString &server, const QString &role)
 	if (host.contains(QLatin1String("tiktok")))
 		return QStringLiteral("tiktok");
 	if (host.contains(QLatin1String("facebook")))
-		return role == QLatin1String("portrait") ? QStringLiteral("facebook_reels") : QStringLiteral("facebook");
+		return role == QLatin1String("portrait") ? QStringLiteral("facebook_reels")
+							 : QStringLiteral("facebook");
 	return QString();
 }
 
@@ -112,8 +116,8 @@ void AitumBridge::reconcileAll()
 	/* Once the list has come, a row whose output is not on it was left by
 	 * one that was renamed, deleted or switched off while this plugin was
 	 * not there to hear it. */
-	if (suiteSynced) {
-		const QString prefix = keyFor(currentScope, QString());
+	for (const QString &scope : std::as_const(syncedScopes)) {
+		const QString prefix = keyFor(scope, QString());
 		for (auto it = links.constBegin(); it != links.constEnd(); ++it) {
 			if (it.key().startsWith(prefix) && !outputs.contains(it.key()))
 				outputs.insert(it.key(), Output());
@@ -145,6 +149,12 @@ void AitumBridge::reconcile(const QString &id)
 			break;
 		}
 	}
+
+	/* Aitum takes its canvas down while OBS switches scene collections and
+	 * when it closes. The row stays as it is until the canvas is back. */
+	const VerticalCanvas *vertical = VerticalCanvas::instance();
+	if (output.relay && role.isEmpty() && !(vertical && vertical->deferring()))
+		return;
 
 	if (!output.relay || role.isEmpty() || isTwitchIngest(output.server)) {
 		if (dest) {
@@ -184,8 +194,8 @@ void AitumBridge::createRow(const QString &id, const Output &output, const QStri
 	body.insert(QStringLiteral("canvas"), role);
 	body.insert(QStringLiteral("label"), labelFor(id));
 	body.insert(QStringLiteral("enabled"), output.intentKnown && output.wantEnabled);
-	/* The switch in Stream Suite shows our terms beside it, so turning it
-	 * on is the acknowledgement the add dialog asks for with a checkbox. */
+	/* The switch in Aitum shows our terms beside it, so turning it on is
+	 * the acknowledgement the add dialog asks for with a checkbox. */
 	body.insert(QStringLiteral("terms_ack"), true);
 
 	inFlight.insert(id);
@@ -200,7 +210,7 @@ void AitumBridge::createRow(const QString &id, const Output &output, const QStri
 			guard->links.insert(id, destId);
 			guard->synced.insert(id, sent);
 			guard->saveLinks();
-			obs_log(LOG_INFO, "relay destination created for Stream Suite output '%s'",
+			obs_log(LOG_INFO, "relay destination created for Aitum output '%s'",
 				idOf(id).toUtf8().constData());
 		}
 		guard->finish(id, ok, errorKey);
@@ -256,7 +266,7 @@ void AitumBridge::removeRow(const QString &id, const QString &destId)
 			guard->links.remove(id);
 			guard->synced.remove(id);
 			guard->saveLinks();
-			obs_log(LOG_INFO, "relay destination removed for Stream Suite output '%s'",
+			obs_log(LOG_INFO, "relay destination removed for Aitum output '%s'",
 				idOf(id).toUtf8().constData());
 		}
 		guard->finish(id, ok, errorKey);
@@ -269,10 +279,11 @@ void AitumBridge::finish(const QString &id, bool ok, const QString &errorKey)
 		failures.remove(id);
 		settling.insert(id);
 	} else {
-		const QString why = errorKey.isEmpty() ? QString::fromUtf8(obs_module_text("Aitum.Failed"))
-						       : QString::fromUtf8(obs_module_text(errorKey.toUtf8().constData()));
+		const QString why = errorKey.isEmpty()
+					    ? QString::fromUtf8(obs_module_text("Aitum.Failed"))
+					    : QString::fromUtf8(obs_module_text(errorKey.toUtf8().constData()));
 		failures.insert(id, why);
-		obs_log(LOG_WARNING, "relay destination for Stream Suite output '%s' could not be written (%s)",
+		obs_log(LOG_WARNING, "relay destination for Aitum output '%s' could not be written (%s)",
 			idOf(id).toUtf8().constData(), errorKey.toUtf8().constData());
 	}
 	recompute();
@@ -324,10 +335,10 @@ void AitumBridge::saveLinks()
 	}
 	QSaveFile file(linksPath());
 	if (!file.open(QIODevice::WriteOnly)) {
-		obs_log(LOG_WARNING, "Stream Suite links could not be written");
+		obs_log(LOG_WARNING, "Aitum links could not be written");
 		return;
 	}
 	file.write(QJsonDocument(all).toJson(QJsonDocument::Compact));
 	if (!file.commit())
-		obs_log(LOG_WARNING, "Stream Suite links could not be written");
+		obs_log(LOG_WARNING, "Aitum links could not be written");
 }

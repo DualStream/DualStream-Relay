@@ -216,8 +216,7 @@ void VerticalCanvas::setEnabled(bool on)
 		obs_log(LOG_INFO, "vertical canvas enabled");
 	} else {
 		setSelectedItemId(-1);
-		stopOutput(true);
-		releaseOutput();
+		dropOutput();
 		releaseTransition();
 		disconnectAllSceneSignals();
 		forgetLadderEncoders();
@@ -386,8 +385,7 @@ void VerticalCanvas::teardown()
 {
 	dsrWhatnotReleaseMobileCanvas();
 	setSelectedItemId(-1);
-	stopOutput(true);
-	releaseOutput();
+	dropOutput();
 	releaseTransition();
 	disconnectAllSceneSignals();
 	if (canvas) {
@@ -444,15 +442,10 @@ void VerticalCanvas::handleFrontendEvent(enum obs_frontend_event event)
 		emit changed();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
-		maybeStartOutput();
+		streamStarted();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
-		/* A stream OBS ended by itself, its reconnects run out, raises
-		 * no stopping event first. The relay publish goes with it; a
-		 * direct one runs on its own. */
-		if (!directPublish)
-			stopOutput(false);
-		maybeStartOutput();
+		streamStopped();
 		retryDeferredWork();
 		break;
 	case OBS_FRONTEND_EVENT_RECORDING_STOPPED:
@@ -483,7 +476,7 @@ void VerticalCanvas::handleFrontendEvent(enum obs_frontend_event event)
 		emit changed();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPING:
-		stopOutput(false);
+		streamStopping();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		teardown();

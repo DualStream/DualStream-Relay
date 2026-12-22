@@ -44,7 +44,7 @@ void RelayAuth::startPairing(bool showPage)
 	body.insert(QStringLiteral("client_version"), QLatin1String(PLUGIN_VERSION));
 	/* The partner plugin this install runs beside, so a signup that came
 	 * through it is credited to that partner. */
-	if (dsrAitumInstalled())
+	if (dsrAitumInstalled() || dsrAitumClient())
 		body.insert(QStringLiteral("integration"), QStringLiteral("aitum"));
 
 	post(QStringLiteral("/api/auth/device/start"), body, [this](const DsrApiResult &result) {

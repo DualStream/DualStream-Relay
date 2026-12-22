@@ -26,6 +26,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QJsonObject>
 #include <QMessageBox>
 #include <QSaveFile>
+#include <QStringList>
 #include <QSysInfo>
 #include <QUrl>
 #include <QUuid>
@@ -35,6 +36,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <plugin-support.h>
 #include <util/platform.h>
 
+#include "relay-output.h"
 #include "vertical-canvas.hpp"
 
 namespace {
@@ -137,7 +139,7 @@ const DsrDestStatus *RelayStatus::destination(const QString &id) const
 RelayStatus::RelayStatus(RelayAuth *auth, QObject *parent) : QObject(parent), auth(auth)
 {
 	timer.setInterval(kPollIntervalMs);
-	connect(&timer, &QTimer::timeout, this, &RelayStatus::pollNow);
+	connect(&timer, &QTimer::timeout, this, &RelayStatus::tick);
 }
 
 void RelayStatus::setLivePolling(bool enabled)
@@ -153,10 +155,12 @@ void RelayStatus::setLivePolling(bool enabled)
 void RelayStatus::updateTimer()
 {
 	const bool wanted = liveWanted || endingFlag;
-	if (wanted && !timer.isActive())
+	if (wanted && !timer.isActive()) {
+		pace.quicken();
 		timer.start();
-	else if (!wanted && timer.isActive())
+	} else if (!wanted && timer.isActive()) {
 		timer.stop();
+	}
 }
 
 void RelayStatus::abandonEnd()
@@ -170,11 +174,34 @@ void RelayStatus::abandonEnd()
 
 void RelayStatus::pollNow()
 {
+	pace.quicken();
+	tick();
+}
+
+/* An unconfirmed end is asked about on every tick, whatever the pace. A tick
+ * that asks nothing still announces itself, for what is drawn from this
+ * machine's own state beside the answers. */
+void RelayStatus::tick()
+{
 	if (endingFlag && endDeadlineMs && QDateTime::currentMSecsSinceEpoch() > endDeadlineMs) {
 		abandonEnd();
 		return;
 	}
 
+	const long reconnects = dsr_stream_reconnects();
+	if (reconnects != seenReconnects) {
+		seenReconnects = reconnects;
+		pace.quicken();
+	}
+
+	if (pace.due() || endingFlag)
+		ask();
+	else
+		emit updated();
+}
+
+void RelayStatus::ask()
+{
 	if (!auth->signedIn() || pollInFlight)
 		return;
 
@@ -189,9 +216,47 @@ void RelayStatus::pollNow()
 	});
 }
 
+void RelayStatus::clearSession()
+{
+	sessionStatusValue.clear();
+	startedAtValue = QDateTime();
+	protectedSinceValue = QDateTime();
+	destStates.clear();
+}
+
+void RelayStatus::finishEnd()
+{
+	endingFlag = false;
+	endDeadlineMs = 0;
+	updateTimer();
+	emit endFinished(true);
+}
+
+/* What the pace turns on: the session's status and how each leg is doing.
+ * Sorted, and by rank rather than state, because the rows come in no fixed
+ * order and a finished leg is spoken for by whichever of its rows came last. */
+void RelayStatus::paceFrame()
+{
+	bool settled = sessionStatusValue == QLatin1String("live");
+	const int onItsWay = dsrDestStateRank(QStringLiteral("connecting"));
+	QStringList legs;
+	for (const DsrDestStatus &leg : destStates) {
+		const int rank = dsrDestStateRank(leg.state);
+		if (rank == onItsWay)
+			settled = false;
+		legs.append(leg.destinationId + QLatin1Char('/') + leg.canvas + QLatin1Char('/') +
+			    QString::number(rank));
+	}
+	legs.sort();
+	const QString shape = sessionStatusValue + QLatin1Char('|') + legs.join(QLatin1Char('|'));
+	pace.answered(shape != lastShape, settled);
+	lastShape = shape;
+}
+
 void RelayStatus::handleFrame(const DsrApiResult &result)
 {
 	if (!result.transportOk) {
+		pace.failed();
 		if (++failStreak >= kOfflineAfterFailures && reachableFlag) {
 			reachableFlag = false;
 			emit updated();
@@ -207,6 +272,7 @@ void RelayStatus::handleFrame(const DsrApiResult &result)
 	if (result.status == 404) {
 		/* Endpoint not deployed. Keep the dock on local information
 		 * only; this is not an outage. */
+		pace.answered(false, false);
 		available = false;
 		lastSuccess = QDateTime::currentDateTime();
 		emit updated();
@@ -214,6 +280,7 @@ void RelayStatus::handleFrame(const DsrApiResult &result)
 	}
 
 	if (!result.ok()) {
+		pace.failed();
 		emit updated();
 		return;
 	}
@@ -221,24 +288,20 @@ void RelayStatus::handleFrame(const DsrApiResult &result)
 	available = true;
 	lastSuccess = QDateTime::currentDateTime();
 
-	if (result.body.value(QStringLiteral("claimTaken")).toBool() && !claimTakenFlag &&
-	    obs_frontend_streaming_active()) {
+	const VerticalCanvas *vertical = VerticalCanvas::instance();
+	const bool onAir = obs_frontend_streaming_active() ||
+			   (vertical && vertical->solo() != VerticalCanvas::Solo::Off);
+	if (result.body.value(QStringLiteral("claimTaken")).toBool() && !claimTakenFlag && onAir) {
 		handleClaimTaken(result.body.value(QStringLiteral("claimTakenBy")).toString());
 		return;
 	}
 
 	const QJsonValue statusValue = result.body.value(QStringLiteral("status"));
 	if (!statusValue.isObject()) {
-		sessionStatusValue.clear();
-		startedAtValue = QDateTime();
-		protectedSinceValue = QDateTime();
-		destStates.clear();
-		if (endingFlag) {
-			endingFlag = false;
-			endDeadlineMs = 0;
-			updateTimer();
-			emit endFinished(true);
-		}
+		clearSession();
+		paceFrame();
+		if (endingFlag)
+			finishEnd();
 		emit updated();
 		return;
 	}
@@ -261,12 +324,10 @@ void RelayStatus::handleFrame(const DsrApiResult &result)
 		takeDestState(state);
 	}
 
-	if (endingFlag && sessionStatusValue == QLatin1String("ended")) {
-		endingFlag = false;
-		endDeadlineMs = 0;
-		updateTimer();
-		emit endFinished(true);
-	}
+	paceFrame();
+
+	if (endingFlag && sessionStatusValue == QLatin1String("ended"))
+		finishEnd();
 
 	emit updated();
 }
@@ -286,10 +347,28 @@ void RelayStatus::requestEnd()
 	updateTimer();
 	emit updated();
 
-	auth->post(QStringLiteral("/api/relay/sessions/end"), QJsonObject(), [this](const DsrApiResult &result) {
+	/* Named, so the website can tell when another device has taken this
+	 * install's show since the last answer here, and leaves it running. */
+	const QJsonObject body{{QStringLiteral("deviceId"), deviceId()}};
+	endInFlight = true;
+	const int claim = claimCount;
+	auth->post(QStringLiteral("/api/relay/sessions/end"), body, [this, claim](const DsrApiResult &result) {
+		endInFlight = false;
+		if (releaseWaiting) {
+			releaseWaiting = false;
+			releaseLive();
+		}
 		emit endPosted(result.ok());
 		if (!result.ok()) {
 			abandonEnd();
+			return;
+		}
+		if (result.body.value(QStringLiteral("taken")).toBool()) {
+			/* A show started here since has the account back. */
+			claimTakenFlag = claim == claimCount;
+			clearSession();
+			finishEnd();
+			emit updated();
 			return;
 		}
 		/* The flag clears when a later poll shows the session gone. A
@@ -298,16 +377,20 @@ void RelayStatus::requestEnd()
 	});
 }
 
-void RelayStatus::claimLive()
+void RelayStatus::claimLive(bool mobileOnly)
 {
 	claimTakenFlag = false;
+	releaseWaiting = false;
+	++claimCount;
 	if (!auth->signedIn())
 		return;
 
-	QJsonArray canvases{QStringLiteral("landscape")};
+	QJsonArray canvases;
+	if (!mobileOnly)
+		canvases.append(QStringLiteral("landscape"));
 	VerticalCanvas *vertical = VerticalCanvas::instance();
-	if (vertical && vertical->mobileAvailable() &&
-	    (vertical->hasPortraitDestinations() || vertical->hasDualFormatDestination()))
+	if (mobileOnly || (vertical && vertical->mobileAvailable() &&
+			   (vertical->hasPortraitDestinations() || vertical->hasDualFormatDestination())))
 		canvases.append(QStringLiteral("portrait"));
 
 	QString label = QSysInfo::machineHostName().trimmed();
@@ -330,34 +413,45 @@ void RelayStatus::claimLive()
 	});
 }
 
+/* The claim is what the end call is checked against, so it is given up only
+ * once that has been answered. */
 void RelayStatus::releaseLive()
 {
 	if (!auth->signedIn())
 		return;
+	if (endInFlight) {
+		releaseWaiting = true;
+		return;
+	}
 	auth->post(QStringLiteral("/api/stream/claim/release"), QJsonObject{{QStringLiteral("deviceId"), deviceId()}},
 		   [](const DsrApiResult &) {});
 }
 
 /* Another device went live on this account and took the show. Stop OBS
- * without the end call, show the past session as gone, and say why. */
+ * without the end call, show the past session as gone, and say why. When only
+ * the mobile program was on the relay, OBS's own stream is not the show that
+ * was taken and carries on. */
 void RelayStatus::handleClaimTaken(const QString &device)
 {
 	claimTakenFlag = true;
 	obs_log(LOG_WARNING, "another device took this account's live show; stopping the stream");
 
-	sessionStatusValue.clear();
-	startedAtValue = QDateTime();
-	protectedSinceValue = QDateTime();
-	destStates.clear();
+	clearSession();
 
-	obs_frontend_streaming_stop();
+	VerticalCanvas *vertical = VerticalCanvas::instance();
+	const bool mobileOnly = vertical && vertical->solo() != VerticalCanvas::Solo::Off && !dsr_stream_on_relay();
+	if (vertical)
+		vertical->stopSolo();
+	if (!mobileOnly)
+		obs_frontend_streaming_stop();
 	emit claimTakenBy(device);
 	emit updated();
 
 	const QString who = device.isEmpty() ? QString::fromUtf8(obs_module_text("LiveClaim.AnotherDevice")) : device;
-	QMessageBox *box = new QMessageBox(QMessageBox::Information, QString::fromUtf8(obs_module_text("LiveClaim.TakenTitle")),
-					   QString::fromUtf8(obs_module_text("LiveClaim.TakenBody")).arg(who), QMessageBox::Ok,
-					   static_cast<QWidget *>(obs_frontend_get_main_window()));
+	QMessageBox *box = new QMessageBox(QMessageBox::Information,
+					   QString::fromUtf8(obs_module_text("LiveClaim.TakenTitle")),
+					   QString::fromUtf8(obs_module_text("LiveClaim.TakenBody")).arg(who),
+					   QMessageBox::Ok, static_cast<QWidget *>(obs_frontend_get_main_window()));
 	box->setAttribute(Qt::WA_DeleteOnClose);
 	box->setModal(false);
 	box->show();

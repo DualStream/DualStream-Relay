@@ -50,7 +50,8 @@ QPushButton *makeButton(const QString &text, const char *objectName)
 QString dayOf(const QString &iso)
 {
 	const QDateTime when = QDateTime::fromString(iso, Qt::ISODate);
-	return when.isValid() ? QLocale().toString(when.toLocalTime().date(), QStringLiteral("MMM d, yyyy")) : QString();
+	return when.isValid() ? QLocale().toString(when.toLocalTime().date(), QStringLiteral("MMM d, yyyy"))
+			      : QString();
 }
 
 } // namespace
@@ -150,7 +151,7 @@ void AccountDialog::showPlan(const QJsonObject &user)
 	planLine->setText(line);
 
 	planButton->setText(paid ? dsrText("Account.Billing")
-				 : dsrText(dsrInStreamSuite() ? "Account.UpgradeAitum" : "Account.Upgrade"));
+				 : dsrText(dsrAitumBranded() ? "Account.UpgradeAitum" : "Account.Upgrade"));
 	planButton->setObjectName(QLatin1String(paid ? "secondaryButton" : "primaryButton"));
 	dsrRepolish(planButton);
 	planButton->setVisible(true);
@@ -175,7 +176,7 @@ void AccountDialog::openBilling()
 			guard->showStatus(dsrText("Account.BillingOpened"));
 			return;
 		}
-		guard->showStatus(dsrText(!result.transportOk	    ? "Error.Network"
+		guard->showStatus(dsrText(!result.transportOk    ? "Error.Network"
 					  : result.status == 400 ? "Account.NoBilling"
 								 : "Account.BillingFailed"));
 	});

@@ -30,6 +30,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <util/platform.h>
 #include <plugin-support.h>
 
+#include "relay-host.h"
 #include "relay-output.h"
 #include "relay-profile.h"
 #include "relay-secrets.h"
@@ -65,7 +66,7 @@ static char *current_connect_info(enum obs_service_connect_info type)
 bool dsr_route_is_relay(void)
 {
 	char *server = dsr_route_current_server();
-	bool relay = server && strstr(server, DSR_INGEST_HOST) != NULL;
+	const bool relay = dsr_ingest_is_relay(server);
 	bfree(server);
 	return relay;
 }

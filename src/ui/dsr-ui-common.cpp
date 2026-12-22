@@ -34,6 +34,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <obs-module.h>
 #include <util/platform.h>
 
+#include "../aitum-canvas.hpp"
+
 namespace {
 
 QString settingsFilePath()
@@ -177,9 +179,14 @@ bool dsrInStreamSuite()
 	return obs_get_module("aitum-stream-suite") != nullptr;
 }
 
+bool dsrAitumBranded()
+{
+	return dsrInStreamSuite() || dsrAitumClient();
+}
+
 QString dsrBrandTitle()
 {
-	return dsrText(dsrInStreamSuite() ? "Brand.WindowAitum" : "Brand.Window");
+	return dsrText(dsrAitumBranded() ? "Brand.WindowAitum" : "Brand.Window");
 }
 
 QWidget *dsrMakeBrandHeader()
@@ -188,10 +195,10 @@ QWidget *dsrMakeBrandHeader()
 	QVBoxLayout *layout = new QVBoxLayout(header);
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->setSpacing(2);
-	QLabel *name = new QLabel(dsrText(dsrInStreamSuite() ? "Brand.NameAitum" : "Brand.Name"));
+	QLabel *name = new QLabel(dsrText(dsrAitumBranded() ? "Brand.NameAitum" : "Brand.Name"));
 	name->setObjectName(QStringLiteral("brandName"));
 	layout->addWidget(name);
-	if (dsrInStreamSuite()) {
+	if (dsrAitumBranded()) {
 		QLabel *by = new QLabel(dsrText("Brand.PoweredBy"));
 		by->setObjectName(QStringLiteral("brandBy"));
 		layout->addWidget(by);

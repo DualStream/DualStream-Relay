@@ -44,7 +44,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
  * and stops with OBS's own Start Streaming and never adds a second control for
  * it. Straight to an RTMP server it cannot be, because OBS's Start Streaming
  * always carries the main canvas, so that path is driven from this class and
- * the dock offers the only control that can put a portrait program on air. */
+ * the dock offers the only control that can put a portrait program on air.
+ *
+ * Aitum Vertical has a Stream button of its own, and it can put the portrait
+ * program on the relay by itself, whatever OBS's own stream is doing. */
 /* The video rate the mobile program is encoded at: the desktop stream's own
  * rate, capped at the relay's figure for the portrait canvas. */
 int dsrPortraitVideoKbps();
@@ -115,6 +118,23 @@ public:
 	/* The locally held destination was saved or removed. */
 	void notifyDirectChanged();
 
+	/* The relay publish by itself, which is what Aitum Vertical's Stream
+	 * button asks for: Asked while the ingest is looked up, On from then
+	 * until the publish is over. */
+	enum class Solo { Off, Asked, On };
+	Solo solo() const { return soloState; }
+	void askSolo();
+	void startSolo();
+	void stopSolo(const QString &why = QString());
+
+	/* Connected to the relay, by itself or beside OBS's stream. */
+	bool onRelay() const { return connected && !directPublish; }
+	/* OBS's own stream is up through the relay, which makes the two one
+	 * session: they end together. */
+	bool streamOnRelay() const { return streamCarried; }
+	/* Why the last relay publish ended without being asked to. */
+	QString relayProblem() const { return problem; }
+
 	void handleFrontendEvent(enum obs_frontend_event event);
 
 	/* Strong reference for the preview; the caller releases it. */
@@ -178,6 +198,8 @@ signals:
 	void publishingChanged(bool active);
 	/* A direct publish moved between idle, starting, live and stopping. */
 	void directPhaseChanged();
+	/* The relay publish was asked for, connected or ended. */
+	void relayPublishMoved();
 	/* A global audio device (Settings, Audio) was added, removed or
 	 * replaced. */
 	void audioDevicesChanged();
@@ -205,6 +227,10 @@ private:
 	void setDirectPhase(DirectPhase phase);
 	void stopOutput(bool force);
 	void releaseOutput();
+	void dropOutput();
+	void streamStarted();
+	void streamStopping();
+	void streamStopped();
 
 	/* Implemented in vertical-transition.cpp. */
 	void showCurrentScene();
@@ -276,6 +302,10 @@ private:
 	obs_service_t *service = nullptr;
 	bool frontendReady = false;
 	bool directPublish = false;
+	bool connected = false;
+	bool streamCarried = false;
+	Solo soloState = Solo::Off;
+	QString problem;
 	DirectPhase directPhaseValue = DirectPhase::Idle;
 	bool directAllowedFlag = false;
 	int64_t selectedItem = -1;

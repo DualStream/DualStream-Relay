@@ -48,6 +48,15 @@ struct DsrDestination {
 	bool enabled = true;
 	bool hasCustomRtmp = false;
 	QJsonObject metadata;
+
+	/* The relay serves it from the mobile program's own ingest. Twitch and
+	 * X on both canvases are served from the desktop one. */
+	bool fromMobileIngest() const
+	{
+		if (canvas == QLatin1String("both"))
+			return platform != QLatin1String("twitch") && platform != QLatin1String("x");
+		return canvas == QLatin1String("portrait");
+	}
 };
 
 /* The codes the API answers with when an account is not entitled. Shared so

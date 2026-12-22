@@ -46,7 +46,7 @@ interval. HTTP 410 means the code expired.
 | DELETE | `/api/relay/destinations/:id` | Remove |
 | POST | `/api/relay/destinations/:id/test` | Reachability probe for custom RTMP destinations |
 | GET | `/api/relay/discover` | One-click suggestions from connected accounts |
-| GET | `/api/relay/sessions/current` | Live session status frame; polled every 3 seconds while streaming |
+| GET | `/api/relay/sessions/current` | Live session status frame; polled while streaming, every 3 seconds while anything is changing and every 15 seconds when nothing is |
 | POST | `/api/relay/sessions/end` | Signal an intentional stream end |
 | GET | `/api/relay/settings` | Read the disconnect protection preference |
 | PATCH | `/api/relay/settings` | Write the disconnect protection preference |

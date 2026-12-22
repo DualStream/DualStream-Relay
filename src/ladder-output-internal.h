@@ -101,6 +101,9 @@ struct dsr_ladder_output {
 	 * mobile one this plugin starts beside it. Only the desktop one has a
 	 * ladder and reports to the dock. */
 	int leg;
+	/* The mobile stream going out by itself, so nothing before it has put
+	 * Twitch Test Mode on the channels. */
+	bool solo;
 
 	/* The upload probe's own link while it runs, so a stop can break it.
 	 * Guarded by start_mutex. */

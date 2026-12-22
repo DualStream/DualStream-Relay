@@ -33,9 +33,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "encoder-choice.hpp"
 #include "ladder.h"
+#include "relay-host.h"
 #include "relay-limits.h"
 #include "relay-output.h"
 #include "uplink-law.h"
+#include "ui/dsr-ui-common.hpp"
 #include "uplink-test.hpp"
 #include "vertical-audio.hpp"
 
@@ -43,6 +45,23 @@ namespace {
 
 const int kReconnectRetries = 25;
 const int kReconnectDelaySec = 2;
+
+/* Beside OBS's stream the portrait program goes to the box that stream is
+ * on: one session carries both canvases, and a session lives on one box. The
+ * target may have been read again since and name another. */
+QString relayServerBesideStream(const QString &target)
+{
+	char *current = dsr_route_current_server();
+	const QString server = dsr_ingest_same(current, target.toUtf8().constData()) ? QString::fromUtf8(current)
+										     : target;
+	bfree(current);
+	return server;
+}
+
+void onOutputReconnect(void *, calldata_t *)
+{
+	dsr_stream_note_reconnect();
+}
 
 } // namespace
 
@@ -59,9 +78,11 @@ int dsrPortraitVideoKbps()
 	return desktopKbps > 0 ? std::min(desktopKbps, limits.video_kbps) : limits.video_kbps;
 }
 
+/* A mobile program already on the relay by itself is on the line when OBS's
+ * stream measures it, so there is nothing more to leave room for. */
 int VerticalCanvas::plannedRelayKbps() const
 {
-	if (!mobileAvailable() || !hasPortraitDests)
+	if (!mobileAvailable() || !hasPortraitDests || soloState == Solo::On)
 		return 0;
 	return dsrPortraitVideoKbps();
 }
@@ -77,18 +98,26 @@ void VerticalCanvas::onOutputStarted(void *data, calldata_t *)
 		[self]() {
 			if (self->directPublish)
 				self->setDirectPhase(DirectPhase::Live);
+			self->connected = self->publishing();
 			emit self->publishingChanged(true);
+			emit self->relayPublishMoved();
 		},
 		Qt::QueuedConnection);
 }
 
-void VerticalCanvas::onOutputStopped(void *data, calldata_t *)
+void VerticalCanvas::onOutputStopped(void *data, calldata_t *cd)
 {
 	VerticalCanvas *self = static_cast<VerticalCanvas *>(data);
+	const bool failed = calldata_int(cd, "code") != OBS_OUTPUT_SUCCESS;
+	const QString error = QString::fromUtf8(calldata_string(cd, "last_error"));
 	QMetaObject::invokeMethod(
 		self,
-		[self]() {
+		[self, failed, error]() {
+			if (failed && !self->directPublish)
+				self->problem = error.isEmpty() ? dsrText("Mobile.RelayStopped") : error;
+			self->soloState = Solo::Off;
 			self->releaseOutput();
+			emit self->relayPublishMoved();
 			/* The canvas's mix is idle again, which is what a deferred
 			 * replacement was waiting for. */
 			self->retryDeferredWork();
@@ -97,20 +126,83 @@ void VerticalCanvas::onOutputStopped(void *data, calldata_t *)
 }
 
 /* Start the relay publish once everything it needs is true: the canvas exists,
- * OBS is streaming, the landscape output points at the relay, an enabled
- * destination takes the portrait canvas, and the target is known. Called from
- * every place one of those can flip, so a destination enabled mid-stream
- * still brings the portrait feed up. */
+ * the target is known, and either it was asked for by itself or OBS is
+ * streaming, the landscape output points at the relay and an enabled
+ * destination takes the portrait canvas. Called from every place one of those
+ * can flip, so a destination enabled mid-stream still brings the portrait
+ * feed up. */
 void VerticalCanvas::maybeStartOutput()
 {
 	if (!mobileAvailable() || publishing())
 		return;
-	if (portraitServer.isEmpty() || portraitKey.isEmpty() || !hasPortraitDests)
+	if (portraitServer.isEmpty() || portraitKey.isEmpty())
 		return;
-	if (!obs_frontend_streaming_active() || !dsr_route_is_relay())
+	const bool withStream = hasPortraitDests && obs_frontend_streaming_active() && dsr_route_is_relay();
+	if (!withStream && soloState != Solo::On)
 		return;
 
-	startOutput(portraitServer, portraitKey, true);
+	startOutput(withStream ? relayServerBesideStream(portraitServer) : portraitServer, portraitKey, true);
+}
+
+void VerticalCanvas::askSolo()
+{
+	if (publishing() || soloState != Solo::Off)
+		return;
+	problem.clear();
+	soloState = Solo::Asked;
+	emit relayPublishMoved();
+}
+
+void VerticalCanvas::startSolo()
+{
+	if (soloState != Solo::Asked)
+		return;
+	soloState = Solo::On;
+	maybeStartOutput();
+	if (!publishing())
+		stopSolo(dsrText("Mobile.RelayNotStarted"));
+}
+
+/* While OBS's stream is on the relay as well, the mobile program belongs to
+ * that stream and stays with it. */
+void VerticalCanvas::stopSolo(const QString &why)
+{
+	if (soloState == Solo::Off)
+		return;
+	soloState = Solo::Off;
+	problem = why;
+	if (!streamCarried)
+		stopOutput(false);
+	emit relayPublishMoved();
+}
+
+void VerticalCanvas::streamStarted()
+{
+	streamCarried = dsr_route_is_relay();
+	maybeStartOutput();
+	emit relayPublishMoved();
+}
+
+/* OBS's stream takes the relay publish with it, unless the mobile program is
+ * on the relay by itself and that stream went somewhere else. */
+void VerticalCanvas::streamStopping()
+{
+	if (soloState != Solo::Off && !streamCarried)
+		return;
+	soloState = Solo::Off;
+	stopOutput(false);
+}
+
+/* A stream OBS ended by itself, its reconnects run out, raises no stopping
+ * event first. The relay publish goes with it; a direct one runs on its
+ * own. */
+void VerticalCanvas::streamStopped()
+{
+	if (!directPublish)
+		streamStopping();
+	streamCarried = false;
+	maybeStartOutput();
+	emit relayPublishMoved();
 }
 
 /* Publish the portrait program straight to an RTMP server, with no relay in
@@ -233,6 +325,7 @@ bool VerticalCanvas::startOutput(const QString &server, const QString &key, bool
 #endif
 	obs_data_t *outputSettings = obs_data_create();
 	obs_data_set_int(outputSettings, "leg", DSR_UPLINK_MOBILE);
+	obs_data_set_bool(outputSettings, "solo", soloState == Solo::On && !streamCarried);
 	output = obs_output_create(outputType, "dsr_vertical_output", outputSettings, nullptr);
 	obs_data_release(outputSettings);
 	if (!output) {
@@ -249,6 +342,8 @@ bool VerticalCanvas::startOutput(const QString &server, const QString &key, bool
 	obs_output_set_reconnect_settings(output, kReconnectRetries, kReconnectDelaySec);
 	signal_handler_connect(obs_output_get_signal_handler(output), "start", onOutputStarted, this);
 	signal_handler_connect(obs_output_get_signal_handler(output), "stop", onOutputStopped, this);
+	signal_handler_connect(obs_output_get_signal_handler(output), "reconnect", onOutputReconnect, nullptr);
+	signal_handler_connect(obs_output_get_signal_handler(output), "reconnect_success", onOutputReconnect, nullptr);
 
 	/* Set after releaseOutput above, which clears it: the teardown runs as
 	 * part of starting, so recording the kind any earlier loses it. */
@@ -262,6 +357,10 @@ bool VerticalCanvas::startOutput(const QString &server, const QString &key, bool
 	}
 
 	obs_log(LOG_INFO, "portrait output starting (%s, %d kbps)", encoderId, videoKbps);
+	if (srt) {
+		problem.clear();
+		emit relayPublishMoved();
+	}
 	return true;
 }
 
@@ -289,6 +388,10 @@ void VerticalCanvas::releaseOutput()
 	if (output) {
 		signal_handler_disconnect(obs_output_get_signal_handler(output), "start", onOutputStarted, this);
 		signal_handler_disconnect(obs_output_get_signal_handler(output), "stop", onOutputStopped, this);
+		signal_handler_disconnect(obs_output_get_signal_handler(output), "reconnect", onOutputReconnect,
+					  nullptr);
+		signal_handler_disconnect(obs_output_get_signal_handler(output), "reconnect_success", onOutputReconnect,
+					  nullptr);
 		obs_output_release(output);
 		output = nullptr;
 	}
@@ -310,6 +413,16 @@ void VerticalCanvas::releaseOutput()
 	}
 
 	directPublish = false;
+	connected = false;
 	setDirectPhase(DirectPhase::Idle);
 	emit publishingChanged(false);
+}
+
+/* The canvas is going, and everything encoding from it with it. */
+void VerticalCanvas::dropOutput()
+{
+	soloState = Solo::Off;
+	stopOutput(true);
+	releaseOutput();
+	emit relayPublishMoved();
 }

@@ -77,6 +77,7 @@ target_sources(
   ${CMAKE_PROJECT_NAME}
   PRIVATE
     src/plugin-main.c
+    src/relay-host.c
     src/relay-limits.c
     src/relay-output.c
     src/relay-profile.c
@@ -85,6 +86,7 @@ target_sources(
     src/relay-stream-watch.c
     src/aitum-bridge.cpp
     src/aitum-bridge-account.cpp
+    src/aitum-bridge-mobile.cpp
     src/aitum-bridge-rows.cpp
     src/aitum-bridge-sync.cpp
     src/aitum-canvas.cpp
@@ -105,6 +107,7 @@ target_sources(
     src/relay-secrets.cpp
     src/relay-slate.cpp
     src/relay-status.cpp
+    src/relay-update.cpp
     src/twitch-test.cpp
     src/uplink-test.cpp
     src/vertical-canvas.cpp
@@ -128,6 +131,7 @@ target_sources(
     src/ui/relay-dock-build.cpp
     src/ui/relay-dock-direct.cpp
     src/ui/relay-dock-events.cpp
+    src/ui/relay-dock-mobile.cpp
     src/ui/relay-dock-notes.cpp
     src/ui/relay-dock-warnings.cpp
     src/ui/relay-dock-rows.cpp

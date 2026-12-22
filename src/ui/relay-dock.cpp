@@ -86,35 +86,13 @@ void RelayDock::refreshUi()
 {
 	const State state = computeState();
 
-	/* Keep the vertical side current on whether anything wants the
-	 * portrait canvas on its own ingest; it gates the second output. A
-	 * Twitch destination on both canvases is served from the landscape
-	 * contribution as dual format and takes nothing from that ingest. */
-	if (VerticalCanvas::instance()) {
-		bool portrait = false;
-		bool dual = false;
-		for (const DsrDestination &dest : destinations->list()) {
-			if (!dest.enabled)
-				continue;
-			const bool dualFormat = dest.platform == QLatin1String("twitch") &&
-						dest.canvas == QLatin1String("both");
-			if (dualFormat)
-				dual = true;
-			else if (dest.canvas == QLatin1String("portrait") || dest.canvas == QLatin1String("both"))
-				portrait = true;
-		}
-		VerticalCanvas::instance()->setHasPortraitDestinations(portrait);
-		VerticalCanvas::instance()->setHasDualFormatDestination(dual);
-		/* Publishing straight to an RTMP server is what an account
-		 * without a subscription gets instead of the relay. */
-		VerticalCanvas::instance()->setDirectAllowed(state == State::Lapsed);
-	}
+	tellMobile(state == State::Lapsed);
 
-	/* Stream Suite asks whether its outputs can go through the relay and
-	 * shows why not when they cannot. */
+	/* Aitum's plugins ask whether their outputs can go through the relay
+	 * and show why not when they cannot. */
 	const bool canRelay = state != State::Checking && state != State::SignedOut && state != State::Pairing &&
 			      state != State::Lapsed && state != State::Offline;
-	const char *whyNot = state == State::Lapsed ? "Aitum.Lapsed"
+	const char *whyNot = state == State::Lapsed    ? "Aitum.Lapsed"
 			     : state == State::Offline ? "Aitum.Offline"
 						       : "Aitum.SignIn";
 	aitumBridge->setReady(canRelay, canRelay ? QString() : dsrText(whyNot), dsr_route_is_relay(),

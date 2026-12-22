@@ -49,8 +49,9 @@ static bool engaged;
 static bool have_stop;
 static int stop_code;
 static char *stop_error;
+static volatile long reconnects;
 
-/* All three run on the output's own thread; they keep to copying facts out. */
+/* These run on the output's own thread; they keep to copying facts out. */
 
 static void on_output_engage(void *data, calldata_t *cd)
 {
@@ -77,6 +78,23 @@ static void on_output_stop(void *data, calldata_t *cd)
 	pthread_mutex_unlock(&state_mutex);
 }
 
+void dsr_stream_note_reconnect(void)
+{
+	os_atomic_inc_long(&reconnects);
+}
+
+long dsr_stream_reconnects(void)
+{
+	return os_atomic_load_long(&reconnects);
+}
+
+static void on_output_reconnect(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(cd);
+	dsr_stream_note_reconnect();
+}
+
 static void connect_signals(obs_output_t *output, bool connect)
 {
 	signal_handler_t *handler = obs_output_get_signal_handler(output);
@@ -87,10 +105,14 @@ static void connect_signals(obs_output_t *output, bool connect)
 		signal_handler_connect(handler, "starting", on_output_engage, NULL);
 		signal_handler_connect(handler, "start", on_output_engage, NULL);
 		signal_handler_connect(handler, "stop", on_output_stop, NULL);
+		signal_handler_connect(handler, "reconnect", on_output_reconnect, NULL);
+		signal_handler_connect(handler, "reconnect_success", on_output_reconnect, NULL);
 	} else {
 		signal_handler_disconnect(handler, "starting", on_output_engage, NULL);
 		signal_handler_disconnect(handler, "start", on_output_engage, NULL);
 		signal_handler_disconnect(handler, "stop", on_output_stop, NULL);
+		signal_handler_disconnect(handler, "reconnect", on_output_reconnect, NULL);
+		signal_handler_disconnect(handler, "reconnect_success", on_output_reconnect, NULL);
 	}
 }
 
@@ -132,6 +154,11 @@ bool dsr_stream_output_engaged(void)
 	const bool value = engaged;
 	pthread_mutex_unlock(&state_mutex);
 	return value;
+}
+
+bool dsr_stream_on_relay(void)
+{
+	return dsr_route_is_relay() && (dsr_stream_output_engaged() || obs_frontend_streaming_active());
 }
 
 void dsr_stream_watch_clear(void)
